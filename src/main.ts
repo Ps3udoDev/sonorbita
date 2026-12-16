@@ -3,6 +3,7 @@ import firma from "../docs/brand/sonorbita-inverso.svg?url";
 import simbolo from "../docs/brand/simbolo-inverso.svg?url";
 import { api } from "./api";
 import { createController, outputFailed } from "./controller";
+import { createScene, type Mode } from "./scene";
 
 document.body.innerHTML = `
   <main>
@@ -15,6 +16,21 @@ document.body.innerHTML = `
       <button type="button" id="tocar" disabled>Reproducir</button>
       <button type="button" id="parar" disabled>Detener</button>
     </section>
+    <section class="vistas" aria-label="Vistas">
+      <button type="button" data-vista="volume" aria-pressed="true">Volumen 3D</button>
+      <button type="button" data-vista="planes" aria-pressed="false">Proyecciones 2D</button>
+      <button type="button" data-vista="trace" aria-pressed="false">Microscopio</button>
+      <button type="button" id="reset">Restablecer</button>
+    </section>
+    <canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas>
+    <p id="diagnostico" role="alert"></p>
+    <div class="leyenda">
+      <span>Energía relativa</span>
+      <span class="dato">−60 dB</span>
+      <span class="gradiente" aria-hidden="true"></span>
+      <span class="dato">0 dB</span>
+      <span>Más brillo, más energía</span>
+    </div>
     <p id="nombre"></p>
     <p id="aviso"></p>
     <p id="tiempo" class="dato" aria-live="off">00:00,000</p>
@@ -56,10 +72,57 @@ abrir.onclick = () => void controller.open();
 tocar.onclick = () => void controller.play();
 parar.onclick = () => void controller.stop();
 
-// T8 extends this single loop with the 3D scene.
+let scene: ReturnType<typeof createScene> | null = null;
+try {
+  scene = createScene($<HTMLCanvasElement>("escena"));
+} catch {
+  $("diagnostico").textContent =
+    "Esta ventana no puede dibujar con WebGL 2. Actualiza el controlador de vídeo; el audio sigue disponible.";
+  $("escena").hidden = true;
+  document.querySelectorAll<HTMLButtonElement>(".vistas button").forEach((b) => (b.disabled = true));
+}
+
+function setView(mode: Mode) {
+  scene?.view(mode);
+  document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.vista === mode)),
+  );
+}
+document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) => {
+  b.onclick = () => setView(b.dataset.vista as Mode);
+});
+$("reset").onclick = () => scene?.reset();
+
+// Space plays/stops only outside interactive controls; buttons keep native Enter/Space.
+function onKey(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target as HTMLElement;
+  if (e.key === " ") {
+    if (t.closest("button, a, input, select, textarea, summary")) return;
+    e.preventDefault();
+    if (controller.state?.phase === "playing") void controller.stop();
+    else if (!tocar.disabled) void controller.play();
+  } else if (scene?.key(e.key)) e.preventDefault();
+}
+window.addEventListener("keydown", onKey);
+
+// One animation loop, one renderer: poll state, then draw the same state everywhere.
+let raf = 0;
+let loaded: unknown = null;
 function animationLoop(now: number) {
   void controller.poll(now);
-  requestAnimationFrame(animationLoop);
+  if (controller.data !== loaded) {
+    loaded = controller.data;
+    if (controller.data) scene?.load(controller.data);
+  }
+  scene?.draw(controller.state);
+  raf = requestAnimationFrame(animationLoop);
 }
-requestAnimationFrame(animationLoop);
+raf = requestAnimationFrame(animationLoop);
 render();
+
+window.addEventListener("pagehide", () => {
+  cancelAnimationFrame(raf);
+  window.removeEventListener("keydown", onKey);
+  scene?.dispose();
+});
