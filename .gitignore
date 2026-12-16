@@ -1,0 +1,12 @@
+# Documentos internos: specs, planes y propuesta
+docs/superpowers/
+docs/PROPUESTA_SONORBITA.md
+
+# Dependencias y compilación
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Regenerable con: cargo run --manifest-path src-tauri/Cargo.toml --example calibracion
+fixtures/
