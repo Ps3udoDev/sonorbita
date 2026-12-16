@@ -16,11 +16,25 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(total: usize) -> Clock {
-        Clock { total, first: 0, count: 0, at: None, delay: None, estimated: false, pos: 0 }
+        Clock {
+            total,
+            first: 0,
+            count: 0,
+            at: None,
+            delay: None,
+            estimated: false,
+            pos: 0,
+        }
     }
 
     /// Ancla el bloque `[first, first + count)` que se pidió en `callback_us` y CPAL predice presentar en `predicted_us`.
-    pub fn anchor(&mut self, first: usize, count: usize, callback_us: u64, predicted_us: Option<u64>) {
+    pub fn anchor(
+        &mut self,
+        first: usize,
+        count: usize,
+        callback_us: u64,
+        predicted_us: Option<u64>,
+    ) {
         let valid = predicted_us.filter(|&p| p >= callback_us && self.at.is_none_or(|a| p >= a));
         let at = match valid {
             Some(p) => {

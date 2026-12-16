@@ -4,7 +4,11 @@ use sonorbita_lib::wav::Clip;
 
 fn clip(pcm: Vec<i16>) -> Clip {
     let frames = pcm.len() / 2;
-    Clip { pcm: pcm.into(), frames, trimmed: false }
+    Clip {
+        pcm: pcm.into(),
+        frames,
+        trimmed: false,
+    }
 }
 
 #[test]
@@ -38,7 +42,10 @@ fn tonos_y_balance() {
     assert_eq!(v.len(), 489_600);
     for (t, b, x) in [(20, 43, 8), (120, 32, 0), (120, 52, 16), (170, 43, 8)] {
         assert!(v[index(t, b, x)] > 0);
-        assert_eq!(v[index(t, b, x)], (0..17).map(|i| v[index(t, b, i)]).max().unwrap());
+        assert_eq!(
+            v[index(t, b, x)],
+            (0..17).map(|i| v[index(t, b, i)]).max().unwrap()
+        );
     }
     assert!(v[index(251, 0, 0)..].iter().all(|&a| a == 0));
 }
@@ -47,9 +54,14 @@ fn tonos_y_balance() {
 fn barrido_y_rafagas() {
     let v = volume(&clip(common::patron()));
     for t in 50..100 {
-        let lado = (0..17).max_by_key(|&i| (v[index(t, 43, i)], std::cmp::Reverse(i))).unwrap();
+        let lado = (0..17)
+            .max_by_key(|&i| (v[index(t, 43, i)], std::cmp::Reverse(i)))
+            .unwrap();
         let u = ((t - 50) as f64 + 0.5) / 50.0;
-        assert!((lado as f64 - 8.0 * (1.0 - (std::f64::consts::PI * u).cos())).abs() <= 1.0, "t={t} lado={lado}");
+        assert!(
+            (lado as f64 - 8.0 * (1.0 - (std::f64::consts::PI * u).cos())).abs() <= 1.0,
+            "t={t} lado={lado}"
+        );
     }
     // spec §5.A: se excluyen 100 ms a cada lado de los límites de tramo, así que t=200 queda fuera
     for t in 201..250 {

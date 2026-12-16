@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering:
 use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, ErrorKind, OutputCallbackInfo, SampleFormat, SizedSample, Stream, StreamConfig};
+use cpal::{
+    Device, ErrorKind, OutputCallbackInfo, SampleFormat, SizedSample, Stream, StreamConfig,
+};
 
 use crate::clock::{Clock, RATE};
 use crate::wav::Clip;
@@ -91,7 +93,11 @@ impl Shared {
                 std::hint::spin_loop();
                 continue;
             }
-            let v = (self.first.load(Relaxed), self.count.load(Relaxed), self.at.load(Relaxed));
+            let v = (
+                self.first.load(Relaxed),
+                self.count.load(Relaxed),
+                self.at.load(Relaxed),
+            );
             let e = self.estimated.load(Relaxed);
             fence(Acquire);
             if self.seq.load(Relaxed) == s1 {
@@ -102,11 +108,17 @@ impl Shared {
 }
 
 fn pick() -> Result<(Device, SampleFormat), AudioError> {
-    let dev = cpal::default_host().default_output_device().ok_or(AudioError::NoOutput)?;
+    let dev = cpal::default_host()
+        .default_output_device()
+        .ok_or(AudioError::NoOutput)?;
     let formats: Vec<SampleFormat> = dev
         .supported_output_configs()
         .map_err(|_| AudioError::Device)?
-        .filter(|r| r.channels() == 2 && r.min_sample_rate() <= RATE as u32 && RATE as u32 <= r.max_sample_rate())
+        .filter(|r| {
+            r.channels() == 2
+                && r.min_sample_rate() <= RATE as u32
+                && RATE as u32 <= r.max_sample_rate()
+        })
         .map(|r| r.sample_format())
         .collect();
     [SampleFormat::F32, SampleFormat::I16]
@@ -145,7 +157,11 @@ fn build<T: SizedSample + Default + Send + 'static>(
     origin: Instant,
     fill: fn(&[i16], usize, &mut [T]) -> usize,
 ) -> Result<Stream, cpal::Error> {
-    let config = StreamConfig { channels: 2, sample_rate: RATE as u32, buffer_size: cpal::BufferSize::Default };
+    let config = StreamConfig {
+        channels: 2,
+        sample_rate: RATE as u32,
+        buffer_size: cpal::BufferSize::Default,
+    };
     let mut clock = Clock::new(frames);
     let mut next = 0usize;
     let errors = shared.clone();
@@ -155,7 +171,10 @@ fn build<T: SizedSample + Default + Send + 'static>(
             let cb_us = origin.elapsed().as_micros() as u64;
             let ts = info.timestamp();
             // Una predicción anterior a la llamada llega como None: el reloj la trata igual (modo estimado).
-            let predicted = ts.playback.checked_duration_since(ts.callback).map(|d| cb_us + d.as_micros() as u64);
+            let predicted = ts
+                .playback
+                .checked_duration_since(ts.callback)
+                .map(|d| cb_us + d.as_micros() as u64);
             let copied = fill(&pcm, next, data);
             // Tras agotar el PCM no se ancla: el último anclaje válido queda congelado.
             if copied > 0 {
@@ -189,7 +208,15 @@ impl Player {
         }
         .map_err(|_| AudioError::Device)?;
         stream.play().map_err(|_| AudioError::Device)?;
-        Ok(Player { stream: Some(stream), shared, clock: Clock::new(frames), origin, frames, seen: 0, last: Playback::default() })
+        Ok(Player {
+            stream: Some(stream),
+            shared,
+            clock: Clock::new(frames),
+            origin,
+            frames,
+            seen: 0,
+            last: Playback::default(),
+        })
     }
 
     /// Posición presentada y estado. Destruye el stream al presentarse el final o al fallar.
@@ -203,7 +230,9 @@ impl Player {
             // El anclaje ya viene resuelto por el reloj del hilo de audio; aquí la demora es cero.
             self.clock.anchor(first, count, at, Some(at));
         }
-        let frame = self.clock.position(self.origin.elapsed().as_micros() as u64);
+        let frame = self
+            .clock
+            .position(self.origin.elapsed().as_micros() as u64);
         self.last = Playback {
             frame,
             estimated: estimated || self.clock.estimated(),
@@ -231,18 +260,22 @@ mod tests {
     #[test]
     fn cola_y_conversion() {
         let mut out = [1i16; 4];
-        assert_eq!(fill_i16(&[100,-100], 0, &mut out), 1);
-        assert_eq!(out, [100,-100,0,0]);
+        assert_eq!(fill_i16(&[100, -100], 0, &mut out), 1);
+        assert_eq!(out, [100, -100, 0, 0]);
         let mut f = [1.0f32; 4];
-        assert_eq!(fill_f32(&[-32768,16384], 0, &mut f), 1);
-        assert_eq!(f, [-1.0,0.5,0.0,0.0]);
+        assert_eq!(fill_f32(&[-32768, 16384], 0, &mut f), 1);
+        assert_eq!(f, [-1.0, 0.5, 0.0, 0.0]);
     }
 
     /// Necesita salida de audio; reproduce 0,25 s de silencio. `cargo test --lib -- --ignored silencio`.
     #[test]
     #[ignore]
     fn silencio_en_dispositivo() {
-        let clip = Clip { pcm: vec![0i16; 24_000].into(), frames: 12_000, trimmed: false };
+        let clip = Clip {
+            pcm: vec![0i16; 24_000].into(),
+            frames: 12_000,
+            trimmed: false,
+        };
         let mut p = Player::start(&clip).expect("salida");
         std::thread::sleep(std::time::Duration::from_millis(800));
         let s = p.snapshot();

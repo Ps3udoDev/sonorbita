@@ -28,12 +28,30 @@ pub enum WavError {
 impl fmt::Display for WavError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotLocal => write!(f, "Este archivo no es un archivo local normal. Copia el WAV a una carpeta de este equipo y ábrelo de nuevo."),
-            Self::TooLarge => write!(f, "Este archivo pesa más de 128 MiB. Abre un WAV estéreo de 16 bits a 48 kHz de hasta 128 MiB."),
-            Self::Malformed => write!(f, "Este archivo WAV está incompleto o dañado. Expórtalo de nuevo como WAV estéreo de 16 bits a 48 kHz."),
-            Self::Format => write!(f, "Este archivo no es un WAV PCM estéreo de 16 bits a 48 kHz (por ejemplo, es mono, de 44,1 kHz o de coma flotante). Expórtalo con ese formato."),
-            Self::TooShort => write!(f, "Este archivo dura menos de 1 s. Abre un WAV estéreo de 16 bits a 48 kHz de al menos 1 s."),
-            Self::Io(e) => write!(f, "No se pudo leer el archivo ({e}). Comprueba que existe y que puedes abrirlo."),
+            Self::NotLocal => write!(
+                f,
+                "Este archivo no es un archivo local normal. Copia el WAV a una carpeta de este equipo y ábrelo de nuevo."
+            ),
+            Self::TooLarge => write!(
+                f,
+                "Este archivo pesa más de 128 MiB. Abre un WAV estéreo de 16 bits a 48 kHz de hasta 128 MiB."
+            ),
+            Self::Malformed => write!(
+                f,
+                "Este archivo WAV está incompleto o dañado. Expórtalo de nuevo como WAV estéreo de 16 bits a 48 kHz."
+            ),
+            Self::Format => write!(
+                f,
+                "Este archivo no es un WAV PCM estéreo de 16 bits a 48 kHz (por ejemplo, es mono, de 44,1 kHz o de coma flotante). Expórtalo con ese formato."
+            ),
+            Self::TooShort => write!(
+                f,
+                "Este archivo dura menos de 1 s. Abre un WAV estéreo de 16 bits a 48 kHz de al menos 1 s."
+            ),
+            Self::Io(e) => write!(
+                f,
+                "No se pudo leer el archivo ({e}). Comprueba que existe y que puedes abrirlo."
+            ),
         }
     }
 }
@@ -42,7 +60,11 @@ impl std::error::Error for WavError {}
 
 impl From<std::io::Error> for WavError {
     fn from(e: std::io::Error) -> Self {
-        if e.kind() == std::io::ErrorKind::UnexpectedEof { Self::Malformed } else { Self::Io(e) }
+        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            Self::Malformed
+        } else {
+            Self::Io(e)
+        }
     }
 }
 
@@ -102,8 +124,12 @@ pub fn read_preview(path: &Path) -> Result<Clip, WavError> {
         _ => WavError::Format,
     })?;
     let sp = reader.spec();
-    if (sp.channels, sp.sample_rate, sp.bits_per_sample, sp.sample_format)
-        != (2, 48_000, 16, hound::SampleFormat::Int)
+    if (
+        sp.channels,
+        sp.sample_rate,
+        sp.bits_per_sample,
+        sp.sample_format,
+    ) != (2, 48_000, 16, hound::SampleFormat::Int)
     {
         return Err(WavError::Format);
     }
@@ -125,5 +151,9 @@ pub fn read_preview(path: &Path) -> Result<Clip, WavError> {
     if pcm.len() != frames * 2 {
         return Err(WavError::Malformed);
     }
-    Ok(Clip { pcm: pcm.into(), frames, trimmed: total > MAX_FRAMES })
+    Ok(Clip {
+        pcm: pcm.into(),
+        frames,
+        trimmed: total > MAX_FRAMES,
+    })
 }

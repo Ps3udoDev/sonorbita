@@ -2,14 +2,18 @@ use sonorbita_lib::session::Session;
 use sonorbita_lib::wav::Clip;
 
 fn clip() -> Clip {
-    Clip { pcm: vec![0; 96_000].into(), frames: 48_000, trimmed: false }
+    Clip {
+        pcm: vec![0; 96_000].into(),
+        frames: 48_000,
+        trimmed: false,
+    }
 }
 
 #[test]
 fn apertura_transaccional() {
     let mut s = Session::default();
     s.begin_open().unwrap();
-    let a = s.install("uno.wav".into(), clip(), vec![0; 10*96*17], false);
+    let a = s.install("uno.wav".into(), clip(), vec![0; 10 * 96 * 17], false);
     s.begin_open().unwrap();
     assert!(s.begin_open().is_err());
     s.cancel_open();
@@ -57,7 +61,9 @@ fn fallo_al_iniciar_deja_error_y_conserva_la_escena() {
     let mut s = Session::default();
     s.begin_open().unwrap();
     let a = s.install("uno.wav".into(), clip(), vec![5], true);
-    let e = s.play_with(a.id, |_| Err(AudioError::NoOutput)).unwrap_err();
+    let e = s
+        .play_with(a.id, |_| Err(AudioError::NoOutput))
+        .unwrap_err();
     assert_eq!(e.code, "no_output");
     let st = s.status(a.id, 0).unwrap();
     assert_eq!(st.phase, sonorbita_lib::session::Phase::Error);

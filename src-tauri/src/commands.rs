@@ -15,11 +15,20 @@ fn lock(m: &Mutex<Session>) -> MutexGuard<'_, Session> {
 
 /// Selector nativo, lectura y análisis fuera del bloqueo; JavaScript nunca envía rutas.
 fn prepare(app: &AppHandle) -> Result<Option<(String, wav::Clip, Vec<u8>)>, AppError> {
-    let Some(picked) = app.dialog().file().add_filter("WAV", &["wav"]).blocking_pick_file() else {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .add_filter("WAV", &["wav"])
+        .blocking_pick_file()
+    else {
         return Ok(None);
     };
-    let path = picked.into_path().map_err(|_| AppError::from(wav::WavError::NotLocal))?;
-    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let path = picked
+        .into_path()
+        .map_err(|_| AppError::from(wav::WavError::NotLocal))?;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let clip = wav::read_preview(&path)?;
     let volume = analysis::volume(&clip);
     Ok(Some((name, clip, volume)))
@@ -49,7 +58,10 @@ pub async fn open_wav(app: AppHandle) -> Result<Option<Info>, AppError> {
     .await;
     done.unwrap_or_else(|_| {
         lock(&app.state::<Mutex<Session>>()).cancel_open();
-        Err(AppError { code: "unknown".into(), message: "La apertura se interrumpió. Vuelve a intentarlo.".into() })
+        Err(AppError {
+            code: "unknown".into(),
+            message: "La apertura se interrumpió. Vuelve a intentarlo.".into(),
+        })
     })
 }
 

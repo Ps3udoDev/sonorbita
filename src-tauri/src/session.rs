@@ -11,7 +11,10 @@ pub struct AppError {
 
 impl AppError {
     fn new(code: &str, message: &str) -> Self {
-        Self { code: code.into(), message: message.into() }
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
     }
 }
 
@@ -27,17 +30,29 @@ impl From<WavError> for AppError {
         };
         // El mensaje de Io puede nombrar la ruta del sistema operativo; se omite el detalle.
         let message = match e {
-            WavError::Io(_) => "No se pudo leer el archivo. Comprueba que existe y que puedes abrirlo.".to_string(),
+            WavError::Io(_) => {
+                "No se pudo leer el archivo. Comprueba que existe y que puedes abrirlo.".to_string()
+            }
             _ => e.to_string(),
         };
-        Self { code: code.into(), message }
+        Self {
+            code: code.into(),
+            message,
+        }
     }
 }
 
 impl From<AudioError> for AppError {
     fn from(e: AudioError) -> Self {
-        let code = if e == AudioError::NoOutput { "no_output" } else { "audio" };
-        Self { code: code.into(), message: e.to_string() }
+        let code = if e == AudioError::NoOutput {
+            "no_output"
+        } else {
+            "audio"
+        };
+        Self {
+            code: code.into(),
+            message: e.to_string(),
+        }
     }
 }
 
@@ -95,7 +110,10 @@ impl Session {
     pub fn begin_open(&mut self) -> Result<(), AppError> {
         self.refresh();
         if self.preparing || self.player.is_some() {
-            return Err(AppError::new("busy", "Hay un archivo en preparación o sonando. Detén la reproducción y vuelve a abrir."));
+            return Err(AppError::new(
+                "busy",
+                "Hay un archivo en preparación o sonando. Detén la reproducción y vuelve a abrir.",
+            ));
         }
         self.preparing = true;
         Ok(())
@@ -107,12 +125,22 @@ impl Session {
 
     pub fn install(&mut self, name: String, clip: Clip, volume: Vec<u8>, available: bool) -> Info {
         self.next_id += 1;
-        let info = Info { id: self.next_id, name, frames: clip.frames, trimmed: clip.trimmed, available };
+        let info = Info {
+            id: self.next_id,
+            name,
+            frames: clip.frames,
+            trimmed: clip.trimmed,
+            available,
+        };
         self.player = None;
         self.run = 0;
         self.last = None;
         self.preparing = false;
-        self.slot = Some(Slot { info: info.clone(), clip, volume });
+        self.slot = Some(Slot {
+            info: info.clone(),
+            clip,
+            volume,
+        });
         info
     }
 
@@ -121,7 +149,15 @@ impl Session {
     }
 
     fn slot(&self, id: u32) -> Result<&Slot, AppError> {
-        self.slot.as_ref().filter(|s| s.info.id == id).ok_or_else(|| AppError::new("unknown_id", "Esa sesión ya no existe. Abre el archivo de nuevo."))
+        self.slot
+            .as_ref()
+            .filter(|s| s.info.id == id)
+            .ok_or_else(|| {
+                AppError::new(
+                    "unknown_id",
+                    "Esa sesión ya no existe. Abre el archivo de nuevo.",
+                )
+            })
     }
 
     pub fn volume(&self, id: u32) -> Result<Vec<u8>, AppError> {
@@ -132,14 +168,31 @@ impl Session {
         Ok(crate::analysis::left_le(&self.slot(id)?.clip))
     }
 
-    fn state(&self, phase: Phase, frame: usize, estimated: bool, underruns: u32, message: Option<String>) -> State {
+    fn state(
+        &self,
+        phase: Phase,
+        frame: usize,
+        estimated: bool,
+        underruns: u32,
+        message: Option<String>,
+    ) -> State {
         let id = self.slot.as_ref().map_or(0, |s| s.info.id);
-        State { id, run: self.run, frame, estimated, phase, underruns, message }
+        State {
+            id,
+            run: self.run,
+            frame,
+            estimated,
+            phase,
+            underruns,
+            message,
+        }
     }
 
     /// Consulta el reproductor y lo libera si terminó o falló.
     fn refresh(&mut self) {
-        let Some(p) = self.player.as_mut() else { return };
+        let Some(p) = self.player.as_mut() else {
+            return;
+        };
         let b = p.snapshot();
         let (phase, message) = if b.failed {
             (Phase::Error, Some(RETRY.to_string()))
@@ -162,10 +215,17 @@ impl Session {
     }
 
     /// `start` se inyecta para probar el fallo de salida sin dispositivo.
-    pub fn play_with(&mut self, id: u32, start: impl FnOnce(&Clip) -> Result<Player, AudioError>) -> Result<State, AppError> {
+    pub fn play_with(
+        &mut self,
+        id: u32,
+        start: impl FnOnce(&Clip) -> Result<Player, AudioError>,
+    ) -> Result<State, AppError> {
         self.slot(id)?;
         if self.preparing {
-            return Err(AppError::new("busy", "Hay un archivo en preparación. Espera a que termine para reproducir."));
+            return Err(AppError::new(
+                "busy",
+                "Hay un archivo en preparación. Espera a que termine para reproducir.",
+            ));
         }
         self.refresh();
         self.player = None; // un segundo play reinicia desde cero
@@ -196,7 +256,9 @@ impl Session {
     }
 
     fn current(&self) -> State {
-        self.last.clone().unwrap_or_else(|| self.state(Phase::Stopped, 0, false, 0, None))
+        self.last
+            .clone()
+            .unwrap_or_else(|| self.state(Phase::Stopped, 0, false, 0, None))
     }
 
     /// Una orden de otra ejecución no actúa: devuelve el estado vigente.
