@@ -17,3 +17,35 @@ body {
 main {
   padding: 1.5rem;
 }
+
+header { display: flex; align-items: center; margin-bottom: 1.5rem; }
+.simbolo { display: none; }
+@media (max-width: 479px) {
+  .firma { display: none; }
+  .simbolo { display: block; }
+}
+
+.controles { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
+
+button {
+  font: 600 1rem/1.5 var(--tipo-interfaz);
+  color: var(--texto);
+  background: transparent;
+  border: 1px solid var(--trayectoria);
+  border-radius: 6px;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+button:hover:not(:disabled) { background: rgb(173 165 255 / 0.18); }
+button:focus-visible { outline: 2px solid var(--trayectoria); outline-offset: 2px; }
+button:disabled { opacity: 0.45; cursor: default; }
+
+.dato { font: 500 1rem/1.5rem var(--tipo-datos); margin: 0.5rem 0; }
+progress { width: 100%; accent-color: var(--posicion); }
+#error { color: var(--texto); }
+p { margin: 0.25rem 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
