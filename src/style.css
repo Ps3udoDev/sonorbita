@@ -62,3 +62,8 @@ button[aria-pressed="true"] { background: rgb(173 165 255 / 0.28); }
 .gradiente { width: 10rem; height: 0.75rem; border-radius: 3px; background: linear-gradient(to right, #15152d, #ada5ff 60%, #f6f7fc); border: 1px solid var(--trayectoria); }
 
 [hidden] { display: none !important; }
+
+.lienzo { position: relative; }
+#marcas { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.marca { position: absolute; left: 0; top: 0; font: 500 13px/1 "IBM Plex Mono", Consolas, monospace; color: var(--texto); white-space: nowrap; text-shadow: 0 0 3px var(--fondo), 0 0 3px var(--fondo); }
+.guia { position: absolute; left: 0.5rem; bottom: 0.5rem; right: 0.5rem; margin: 0; font-size: 13px; color: var(--texto); text-shadow: 0 0 3px var(--fondo), 0 0 3px var(--fondo); }

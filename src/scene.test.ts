@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { replaceResources } from "./scene";
+import { activateControls, replaceResources } from "./scene";
 
 describe("replaceResources", () => {
   it("libera una vez los recursos exclusivos de cada archivo", () => {
@@ -10,5 +10,20 @@ describe("replaceResources", () => {
     group = replaceResources(group, []);
     expect(dispose).toHaveBeenCalledTimes(10);
     expect(group).toHaveLength(0);
+  });
+});
+
+describe("activateControls", () => {
+  it("habilita solo el modo espacial activo y nunca restablece (R1)", () => {
+    const reset = vi.fn();
+    const volume = { enabled: true, reset }, trace = { enabled: false, reset };
+    const on = () => [volume.enabled, trace.enabled];
+    activateControls("trace", { volume, trace });
+    expect(on()).toEqual([false, true]);
+    activateControls("planes", { volume, trace });
+    expect(on()).toEqual([false, false]);
+    activateControls("volume", { volume, trace });
+    expect(on()).toEqual([true, false]);
+    expect(reset).not.toHaveBeenCalled();
   });
 });

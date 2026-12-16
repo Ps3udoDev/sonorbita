@@ -2,10 +2,17 @@ import * as THREE from "three";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
 import type { State } from "./api";
 import type { DataSet } from "./controller";
-import { bandHz, points, project, trace } from "./geometry";
+import { points, project, trace } from "./geometry";
+import { createCameras, fitDistance, formatHz } from "./viewSettings";
 
 export type Mode = "volume" | "planes" | "trace";
 type Res = { dispose(): void };
+
+/** Solo el modo espacial activo recibe el ratón; en 2D ninguno. Nunca restablece cámaras (R1). */
+export function activateControls(mode: Mode, controls: Record<"volume" | "trace", { enabled: boolean }>): void {
+  controls.volume.enabled = mode === "volume";
+  controls.trace.enabled = mode === "trace";
+}
 
 /** Libera el grupo anterior y devuelve el nuevo: cada archivo posee sus recursos GPU. */
 export function replaceResources(old: Res[], next: Res[]): Res[] {
@@ -27,11 +34,6 @@ const LUT: THREE.Color[] = Array.from({ length: 256 }, (_, v) => {
     : new THREE.Color(LAVANDA).lerp(new THREE.Color(NIEBLA), (t - 0.6) / 0.4);
 });
 
-function hz(y: number): string {
-  const f = bandHz(y);
-  return f >= 1000 ? `${f / 1000} kHz` : `${Math.round(f)} Hz`;
-}
-
 function texture(arr: Uint8Array, w: number, h: number): THREE.DataTexture {
   const d = new Uint8Array(w * h * 4);
   const bg = new THREE.Color(NOCHE).convertLinearToSRGB();
@@ -49,7 +51,7 @@ function texture(arr: Uint8Array, w: number, h: number): THREE.DataTexture {
   return tex;
 }
 
-export function createScene(canvas: HTMLCanvasElement) {
+export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   // Lanza si no hay WebGL 2: main.ts muestra el diagnóstico.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -86,6 +88,45 @@ export function createScene(canvas: HTMLCanvasElement) {
     res.push(map, mat);
     return s;
   }
+  // Marcas en coordenadas de pantalla (HTML, ≥ 13 px): se proyectan cada cuadro y nunca se invierten al girar.
+  type Mark = { el: HTMLElement; parent: THREE.Object3D; pos: THREE.Vector3; mode: Mode; essential: boolean; ax: number; file: boolean; len: number };
+  let marks: Mark[] = [];
+  const mark = (text: string, parent: THREE.Object3D, pos: THREE.Vector3, mode: Mode, essential: boolean, ax = 0.5, file = false) => {
+    const el = document.createElement("span");
+    el.className = "marca";
+    el.textContent = text;
+    el.hidden = true;
+    overlay?.appendChild(el);
+    marks.push({ el, parent, pos, mode, essential, ax, file, len: text.length });
+  };
+  const guide = overlay?.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
+  const GUIDE: Record<Mode, string> = {
+    volume: "Inicio: 0 s. El tiempo avanza hacia el fondo · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
+    trace: "Ejes fijos del modelo: las marcas siguen siendo legibles al girar",
+    planes: "",
+  };
+  if (guide) guide.textContent = GUIDE.volume;
+  function placeMarks(cam: THREE.Camera) {
+    const placed: Array<[number, number, number, number]> = [];
+    const v = new THREE.Vector3();
+    for (const essential of [true, false])
+      for (const m of marks) {
+        if (m.essential !== essential) continue;
+        const ok = m.mode === mode && (v.copy(m.pos), m.parent.localToWorld(v), v.project(cam), v.z < 1);
+        let hide = !ok;
+        if (ok) {
+          const bw = m.len * 8.5 + 6, bh = 18, x = ((v.x + 1) / 2) * w, y = ((1 - v.y) / 2) * h;
+          const r: [number, number, number, number] = [x - bw * m.ax, y - bh / 2, x - bw * m.ax + bw, y + bh / 2];
+          // las marcas intermedias ceden si se cruzan con otra ya colocada
+          hide = !essential && placed.some((p) => r[0] < p[2] && r[2] > p[0] && r[1] < p[3] && r[3] > p[1]);
+          if (!hide) {
+            placed.push(r);
+            m.el.style.transform = `translate(${x}px,${y}px) translate(${-m.ax * 100}%,-50%)`;
+          }
+        }
+        m.el.hidden = hide;
+      }
+  }
   const mat = <T extends THREE.Material>(m: T, res: Res[] = fixed) => (res.push(m), m);
   const geo = <T extends THREE.BufferGeometry>(g: T, res: Res[] = fixed) => (res.push(g), g);
   const lines = (pts: number[][], res: Res[] = fixed, color = NIEBLA) =>
@@ -100,9 +141,9 @@ export function createScene(canvas: HTMLCanvasElement) {
   vol.position.set(0, -0.5, ZLEN / 2);
   sceneVol.add(vol);
   vol.add(lines([[-1, 0, 0, 1, 0, 0], [-1, 0, 0, -1, 1, 0], [-1, 0, 0, -1, 0, -ZLEN]].flatMap((l) => [[l[0], l[1], l[2]], [l[3], l[4], l[5]]])));
-  label("Izquierda", vol, fixed, new THREE.Vector3(-1, -0.1, 0), 0.09, 0.5);
-  label("Derecha", vol, fixed, new THREE.Vector3(1, -0.1, 0), 0.09, 0.5);
-  for (let i = 0; i <= 3; i++) label(hz(i / 3), vol, fixed, new THREE.Vector3(-1.05, i / 3, 0), 0.09, 1);
+  mark("Izquierda", vol, new THREE.Vector3(-1, -0.1, 0), "volume", true);
+  mark("Derecha", vol, new THREE.Vector3(1, -0.1, 0), "volume", true);
+  for (let i = 0; i <= 3; i++) mark(formatHz(i / 3), vol, new THREE.Vector3(-1.05, i / 3, 0), "volume", i % 3 === 0, 1);
   const playPlane = new THREE.Group();
   playPlane.add(new THREE.Mesh(
     geo(new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0)),
@@ -141,7 +182,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   label("Frecuencia × tiempo", scenePl, fixed, new THREE.Vector3(), 0.07, 0); place(scenePl.children.at(-1)!, 0, 0, yFor(0, 1.08));
   label("Balance × tiempo", scenePl, fixed, new THREE.Vector3(), 0.07, 0); place(scenePl.children.at(-1)!, 0, 0, yFor(1, 1.08));
   for (let i = 0; i <= 3; i++) {
-    label(hz(i / 3), scenePl, fixed, new THREE.Vector3(), 0.06, 1); place(scenePl.children.at(-1)!, 0, -0.03, yFor(0, i / 3));
+    label(formatHz(i / 3), scenePl, fixed, new THREE.Vector3(), 0.06, 1); place(scenePl.children.at(-1)!, 0, -0.03, yFor(0, i / 3));
   }
   [["Izquierda", 0.5 / SIDES], ["Centro", 0.5], ["Derecha", 1 - 0.5 / SIDES]].forEach(([t, y]) => {
     label(t as string, scenePl, fixed, new THREE.Vector3(), 0.06, 1); place(scenePl.children.at(-1)!, 0, -0.03, yFor(1, y as number));
@@ -170,22 +211,48 @@ export function createScene(canvas: HTMLCanvasElement) {
     dots.push(p);
     sceneTr.add(p);
   }
-  label("Canal izquierdo", sceneTr, fixed, new THREE.Vector3(0, 1.15, 0), 0.1);
-  label("Retardo 0,5 ms", sceneTr, fixed, new THREE.Vector3(0, -1.15, 0), 0.1);
-  label("−1", sceneTr, fixed, new THREE.Vector3(-1.1, 0, 0), 0.08);
-  label("+1", sceneTr, fixed, new THREE.Vector3(1.1, 0, 0), 0.08);
+  mark("Canal izquierdo", sceneTr, new THREE.Vector3(0, 1.15, 0), "trace", true);
+  mark("Retardo 0,5 ms", sceneTr, new THREE.Vector3(0, -1.15, 0), "trace", true);
+  mark("−1", sceneTr, new THREE.Vector3(-1.1, 0, 0), "trace", false);
+  mark("+1", sceneTr, new THREE.Vector3(1.1, 0, 0), "trace", false);
   let traceEnd = -1;
 
-  // ---- Cámara y controles (volumen y microscopio) ----
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 50);
-  camera.position.set(3.2, 1.7, 5.2);
-  const controls = new TrackballControls(camera, canvas);
-  controls.noPan = true;
-  controls.staticMoving = true; // sin inercia: la cámara nunca se mueve sola
-  controls.minDistance = 1.5;
-  controls.maxDistance = 12;
-  controls.rotateSpeed = 3;
-  controls.keys = ["", "", ""]; // sin A/S/D de TrackballControls: el teclado lo gestiona key()
+  // ---- Cámaras y controles: uno por vista espacial, persistentes sobre el mismo canvas ----
+  const cameras = createCameras();
+  const controls = {
+    volume: new TrackballControls(cameras.volume, canvas),
+    trace: new TrackballControls(cameras.trace, canvas),
+  };
+  for (const c of Object.values(controls)) {
+    c.noPan = true;
+    c.staticMoving = true; // sin inercia: la cámara nunca se mueve sola
+    c.minDistance = 1.5;
+    c.maxDistance = 20;
+    c.rotateSpeed = 3;
+    c.keys = ["", "", ""]; // sin A/S/D de TrackballControls: el teclado lo gestiona key()
+  }
+  type Spatial = "volume" | "trace";
+  const SPATIAL: Spatial[] = ["volume", "trace"];
+  // Radios de la caja envolvente centrada en el origen: volumen 2×1×3, cubo del microscopio 2×2×2.
+  const RADIUS: Record<Spatial, number> = { volume: Math.hypot(1, 0.5, 1.5), trace: Math.sqrt(3) };
+  const home: Record<Spatial, { pos: THREE.Vector3; up: THREE.Vector3 }> = {
+    volume: { pos: new THREE.Vector3(), up: new THREE.Vector3() },
+    trace: { pos: new THREE.Vector3(), up: new THREE.Vector3() },
+  };
+  let fitAspect = 1;
+  const defaultDir = cameras.volume.position.clone().normalize();
+  /** Encuadra una cámara con la dirección por defecto y la guarda como posición de restablecer. */
+  function frame(k: Spatial) {
+    const cam = cameras[k];
+    cam.up.set(0, 1, 0);
+    cam.zoom = 1;
+    cam.position.copy(defaultDir).multiplyScalar(fitDistance(RADIUS[k], cam.aspect));
+    cam.updateProjectionMatrix();
+    home[k].pos.copy(cam.position);
+    home[k].up.copy(cam.up);
+  }
+  SPATIAL.forEach(frame);
+  const active = (): Spatial => (mode === "trace" ? "trace" : "volume");
 
   function layout() {
     const ww = (1.5 * w) / (h / 2);
@@ -203,9 +270,18 @@ export function createScene(canvas: HTMLCanvasElement) {
     w = Math.max(1, canvas.clientWidth);
     h = Math.max(1, canvas.clientHeight);
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    controls.handleResize();
+    const next = w / h;
+    for (const k of SPATIAL) {
+      const cam = cameras[k];
+      // misma dirección y distancia relativa al encuadre ideal; el zoom no se toca
+      const f = fitDistance(RADIUS[k], next) / fitDistance(RADIUS[k], fitAspect);
+      cam.position.multiplyScalar(f);
+      home[k].pos.multiplyScalar(f);
+      cam.aspect = next;
+      cam.updateProjectionMatrix();
+      controls[k].handleResize();
+    }
+    fitAspect = next;
     layout();
   }
   const ro = new ResizeObserver(resize);
@@ -216,6 +292,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     load(d: DataSet) {
       for (const f of fileObjs) f.parent.remove(f.o);
       fileObjs = []; quads.length = 0;
+      marks = marks.filter((m) => !m.file || (m.el.remove(), false));
       for (let i = anchors.length - 1; i >= 0; i--) if (anchors[i].o.userData.file) anchors.splice(i, 1);
       const res: Res[] = [];
       const add = (parent: THREE.Object3D, o: THREE.Object3D) => (parent.add(o), fileObjs.push({ parent, o }), o);
@@ -235,8 +312,8 @@ export function createScene(canvas: HTMLCanvasElement) {
       add(volData, pts);
       const durTxt = `${Math.round(dur * 10) / 10} s`.replace(".", ",");
       for (const [t, z] of [["0 s", 0], [durTxt, -ZLEN]] as const)
-        add(vol, label(t, vol, res, new THREE.Vector3(-1.05, 0, z), 0.09, 1));
-      add(vol, label("Tiempo (s)", vol, res, new THREE.Vector3(-1.05, 0.5, -ZLEN / 2), 0.09, 1));
+        mark(t, vol, new THREE.Vector3(-1.05, 0, z), "volume", true, 1, true);
+      mark("Tiempo (s)", vol, new THREE.Vector3(-1.05, 0.5, -ZLEN / 2), "volume", false, 1, true);
 
       const blocks = Math.floor(d.volume.length / (BANDS * SIDES));
       const { bands, sides } = project(d.volume);
@@ -259,11 +336,13 @@ export function createScene(canvas: HTMLCanvasElement) {
         }
       });
       file = replaceResources(file, res);
+      SPATIAL.forEach(frame); // al cargar archivo se encuadran ambas
       layout();
     },
     view(m: Mode) {
       mode = m;
-      controls.enabled = m !== "planes";
+      activateControls(m, controls);
+      if (guide) guide.textContent = GUIDE[m];
     },
     draw(state: State | null) {
       const frames = data?.info.frames ?? 0;
@@ -272,6 +351,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       const dur = Math.max(frames / RATE, 1e-3);
       renderer.setScissorTest(true);
       if (mode === "planes") {
+        placeMarks(cameras.volume); // oculta las marcas espaciales
         const blocks = data ? Math.floor(data.volume.length / (BANDS * SIDES)) : 1;
         const x = Math.min(1, frame / RATE / (blocks * 0.1)) * qw;
         cursors.forEach((c) => (c.position.x = x));
@@ -285,10 +365,11 @@ export function createScene(canvas: HTMLCanvasElement) {
       }
       renderer.setViewport(0, 0, w, h);
       renderer.setScissor(0, 0, w, h);
-      controls.update();
+      controls[active()].update();
       if (mode === "volume") {
         playPlane.position.z = -(sec / dur) * ZLEN;
-        renderer.render(sceneVol, camera);
+        renderer.render(sceneVol, cameras.volume);
+        placeMarks(cameras.volume);
         return;
       }
       if (data) {
@@ -307,19 +388,28 @@ export function createScene(canvas: HTMLCanvasElement) {
       }
       const started = !!state && (state.phase === "playing" || state.frame > 0);
       dots.forEach((d) => (d.visible = started)); // sin punto en la vista previa inicial
-      renderer.render(sceneTr, camera);
+      renderer.render(sceneTr, cameras.trace);
+      placeMarks(cameras.trace);
     },
     stats: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0 }),
+    /** Restablece solo la cámara activa. */
     reset() {
-      controls.reset();
+      if (mode === "planes") return;
+      const k = active();
+      cameras[k].position.copy(home[k].pos);
+      cameras[k].up.copy(home[k].up);
+      cameras[k].zoom = 1;
+      cameras[k].updateProjectionMatrix();
+      controls[k].update();
     },
     /** Teclas de cámara: flechas rotan, +/− acercan. Devuelve true si la tecla se consumió. */
     key(k: string): boolean {
       if (mode === "planes") return false;
+      const camera = cameras[active()], ctl = controls[active()];
       if (k === "r" || k === "R") return api.reset(), true;
       if (k === "+" || k === "=" || k === "-" || k === "_") {
         const f = k === "+" || k === "=" ? 0.9 : 1.1;
-        const d = Math.min(controls.maxDistance, Math.max(controls.minDistance, camera.position.length() * f));
+        const d = Math.min(ctl.maxDistance, Math.max(ctl.minDistance, camera.position.length() * f));
         camera.position.setLength(d);
         return true;
       }
@@ -335,7 +425,9 @@ export function createScene(canvas: HTMLCanvasElement) {
     },
     dispose() {
       ro.disconnect();
-      controls.dispose();
+      SPATIAL.forEach((k) => controls[k].dispose());
+      marks.forEach((m) => m.el.remove());
+      guide?.remove();
       file = replaceResources(file, []);
       replaceResources(fixed, []);
       renderer.dispose();

@@ -23,7 +23,7 @@ document.body.innerHTML = `
       <button type="button" data-vista="trace" aria-pressed="false">Microscopio</button>
       <button type="button" id="reset">Restablecer</button>
     </section>
-    <canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas>
+    <div class="lienzo"><canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas><div id="marcas" aria-hidden="true"></div></div>
     <p id="diagnostico" role="alert"></p>
     <div class="leyenda">
       <span>Energía relativa</span>
@@ -80,17 +80,18 @@ parar.onclick = () => void controller.stop();
 
 let scene: ReturnType<typeof createScene> | null = null;
 try {
-  scene = createScene($<HTMLCanvasElement>("escena"));
+  scene = createScene($<HTMLCanvasElement>("escena"), $("marcas"));
 } catch {
   $("diagnostico").textContent =
     "Esta ventana no puede dibujar con WebGL 2. Actualiza el controlador de vídeo; el audio sigue disponible.";
   $("escena").hidden = true;
-  document.querySelectorAll<HTMLElement>(".leyenda, .vistas").forEach((el) => (el.hidden = true));
+  document.querySelectorAll<HTMLElement>(".leyenda, .vistas, .lienzo").forEach((el) => (el.hidden = true));
   document.querySelectorAll<HTMLButtonElement>(".vistas button").forEach((b) => (b.disabled = true));
 }
 
 function setView(mode: Mode) {
   scene?.view(mode);
+  $("reset").hidden = mode === "planes";
   document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.vista === mode)),
   );
