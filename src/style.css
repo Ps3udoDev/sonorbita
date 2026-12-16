@@ -1,0 +1,64 @@
+:root {
+  --fondo: #15152d;
+  --texto: #f6f7fc;
+  --trayectoria: #ada5ff;
+  --sobre-trayectoria: #15152d;
+  --posicion: #ff9666;
+  --tipo-interfaz: "Manrope", "Segoe UI", sans-serif;
+  --tipo-datos: "IBM Plex Mono", Consolas, monospace;
+}
+
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: var(--tipo-interfaz);
+}
+
+main {
+  padding: 1.5rem;
+}
+
+header { display: flex; align-items: center; margin-bottom: 1.5rem; }
+.simbolo { display: none; }
+@media (max-width: 479px) {
+  .firma { display: none; }
+  .simbolo { display: block; }
+}
+
+.controles { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
+
+button {
+  font: 600 14px/20px var(--tipo-interfaz);
+  color: var(--texto);
+  background: transparent;
+  border: 1px solid var(--trayectoria);
+  border-radius: 6px;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+button:hover:not(:disabled) { background: rgb(173 165 255 / 0.18); }
+button:focus-visible { outline: 2px solid var(--trayectoria); outline-offset: 2px; }
+button.primario { background: var(--trayectoria); color: var(--sobre-trayectoria); }
+button.primario:hover:not(:disabled) { background: var(--trayectoria); filter: brightness(1.1); }
+button:disabled { opacity: 0.45; cursor: default; }
+
+.dato { font: 500 1rem/1.5rem var(--tipo-datos); margin: 0.5rem 0; }
+progress { width: 100%; accent-color: var(--posicion); }
+#error { color: var(--texto); }
+p { margin: 0.25rem 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+.vistas { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+button[aria-pressed="true"] { background: rgb(173 165 255 / 0.28); }
+#escena { display: block; width: 100%; height: 55vh; min-height: 320px; background: var(--fondo); border: 1px solid var(--trayectoria); border-radius: 6px; }
+#escena:focus-visible { outline: 2px solid var(--trayectoria); outline-offset: 2px; }
+#diagnostico { color: var(--texto); }
+.leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.5rem 0; }
+.gradiente { width: 10rem; height: 0.75rem; border-radius: 3px; background: linear-gradient(to right, #15152d, #ada5ff 60%, #f6f7fc); border: 1px solid var(--trayectoria); }
+
+[hidden] { display: none !important; }

@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { bandHz, points, project, trace } from "./geometry";
+
+describe("geometry", () => {
+  it("conserva el máximo de cada eje sin volver a normalizar", () => {
+    const v = new Uint8Array(96 * 17);
+    v[43 * 17] = 82;
+    v[43 * 17 + 16] = 200;
+    v[52 * 17] = 91;
+    const p = project(v);
+    expect([p.bands[43], p.sides[0], p.sides[16]]).toEqual([200, 91, 200]);
+    expect(points(v, 4800).xyz.length).toBe(9);
+  });
+  it("respeta el retardo, la ventana y la posición presentada", () => {
+    const l = new Int16Array(6000);
+    l[0] = 8192;
+    l[24] = -16384;
+    l[48] = 4096;
+    expect(trace(l, 48).length).toBe(0);
+    expect([...trace(l, 49)]).toEqual([0.125, -0.5, 0.25]);
+    expect(trace(l, 6000).length).toBe(4800 * 3);
+  });
+  it("coloca puntos con Z recortado a la duración y etiqueta Hz", () => {
+    const v = new Uint8Array(2 * 96 * 17);
+    v[(1 * 96 + 0) * 17 + 8] = 5;
+    const p = points(v, 7200);
+    expect(p.levels[0]).toBe(5);
+    expect([p.xyz[0], p.xyz[1], p.xyz[2]]).toEqual([0, 0.5 / 96, 0.1 + 0.025].map(Math.fround));
+    expect(bandHz(0)).toBeCloseTo(20);
+    expect(bandHz(1)).toBeCloseTo(20000);
+  });
+});

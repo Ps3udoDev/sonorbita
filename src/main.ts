@@ -1,0 +1,148 @@
+import "./style.css";
+import firma from "../docs/brand/sonorbita-inverso.svg?url";
+import simbolo from "../docs/brand/simbolo-inverso.svg?url";
+import { api } from "./api";
+import { createController, outputFailed } from "./controller";
+import { createScene, type Mode } from "./scene";
+import { createPanel } from "./metrics";
+
+document.body.innerHTML = `
+  <main>
+    <header>
+      <img class="firma" src="${firma}" alt="Sonórbita" width="144" />
+      <img class="simbolo" src="${simbolo}" alt="Sonórbita" width="32" height="32" />
+    </header>
+    <section class="controles">
+      <button type="button" id="abrir" class="primario">Abrir WAV</button>
+      <button type="button" id="tocar" disabled>Reproducir</button>
+      <button type="button" id="parar" disabled>Detener</button>
+    </section>
+    <section class="vistas" aria-label="Vistas">
+      <button type="button" data-vista="volume" aria-pressed="true">Volumen 3D</button>
+      <button type="button" data-vista="planes" aria-pressed="false">Proyecciones 2D</button>
+      <button type="button" data-vista="trace" aria-pressed="false">Microscopio</button>
+      <button type="button" id="reset">Restablecer</button>
+    </section>
+    <canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas>
+    <p id="diagnostico" role="alert"></p>
+    <div class="leyenda">
+      <span>Energía relativa</span>
+      <span class="dato">−60 dB</span>
+      <span class="gradiente" aria-hidden="true"></span>
+      <span class="dato">0 dB</span>
+      <span>Más brillo, más energía</span>
+    </div>
+    <p id="nombre" aria-live="polite"></p>
+    <p id="aviso" aria-live="polite"></p>
+    <p id="tiempo" class="dato" aria-live="off">00:00,000</p>
+    <progress id="progreso" max="1" value="0" aria-label="Progreso"></progress>
+    <p id="sync" aria-live="polite"></p>
+    <p id="error" role="alert"></p>
+  </main>`;
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const abrir = $<HTMLButtonElement>("abrir");
+const tocar = $<HTMLButtonElement>("tocar");
+const parar = $<HTMLButtonElement>("parar");
+const RATE = 48000;
+
+function fmt(frame: number): string {
+  const ms = Math.floor((frame / RATE) * 1000);
+  const p = (n: number, w: number) => String(n).padStart(w, "0");
+  return `${p(Math.floor(ms / 60000), 2)}:${p(Math.floor(ms / 1000) % 60, 2)},${p(ms % 1000, 3)}`;
+}
+
+function render() {
+  const { data, state, busy, error } = controller;
+  const playing = state?.phase === "playing";
+  const failed = outputFailed(data, state);
+  abrir.disabled = busy || playing;
+  tocar.disabled = busy || !data;
+  tocar.textContent = failed ? "Reintentar salida" : "Reproducir";
+  tocar.classList.toggle("primario", !!data && !playing);
+  parar.disabled = !playing;
+  $("nombre").textContent = data
+    ? `${data.info.name} · ${fmt(data.info.frames)} · WAV PCM 16 bits · estéreo · 48 kHz`
+    : "";
+  $("aviso").textContent = data?.info.trimmed ? "Vista previa de los primeros 30 s" : "";
+  $("tiempo").textContent = fmt(state?.frame ?? 0);
+  const prog = $<HTMLProgressElement>("progreso");
+  if (busy) prog.removeAttribute("value"); // indeterminate while preparing
+  else prog.value = data ? (state?.frame ?? 0) / data.info.frames : 0;
+  $("sync").textContent = state?.estimated ? "Sincronía estimada" : "";
+  $("error").textContent = error ?? state?.message ?? "";
+}
+
+const controller = createController(api, render);
+abrir.onclick = () => void controller.open();
+tocar.onclick = () => void controller.play();
+parar.onclick = () => void controller.stop();
+
+let scene: ReturnType<typeof createScene> | null = null;
+try {
+  scene = createScene($<HTMLCanvasElement>("escena"));
+} catch {
+  $("diagnostico").textContent =
+    "Esta ventana no puede dibujar con WebGL 2. Actualiza el controlador de vídeo; el audio sigue disponible.";
+  $("escena").hidden = true;
+  document.querySelectorAll<HTMLElement>(".leyenda, .vistas").forEach((el) => (el.hidden = true));
+  document.querySelectorAll<HTMLButtonElement>(".vistas button").forEach((b) => (b.disabled = true));
+}
+
+function setView(mode: Mode) {
+  scene?.view(mode);
+  document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.vista === mode)),
+  );
+}
+document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) => {
+  b.onclick = () => setView(b.dataset.vista as Mode);
+});
+$("reset").onclick = () => scene?.reset();
+
+// Space plays/stops only outside interactive controls; buttons keep native Enter/Space.
+function onKey(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target as HTMLElement;
+  if (e.key === " ") {
+    if (e.repeat) return e.preventDefault();
+    if (t.closest("button, a, input, select, textarea, summary")) return;
+    e.preventDefault();
+    if (controller.state?.phase === "playing") void controller.stop();
+    else if (!tocar.disabled) void controller.play();
+  } else if (scene?.key(e.key)) e.preventDefault();
+}
+window.addEventListener("keydown", onKey);
+
+// One animation loop, one renderer: poll state, then draw the same state everywhere.
+let raf = 0;
+let loaded: unknown = null;
+const panel = import.meta.env.VITE_METRICS === "1" ? createPanel() : null;
+function animationLoop(now: number) {
+  if (panel) {
+    panel.frame(now);
+    const s = controller.state;
+    panel.show({
+      reloj: s ? (s.estimated ? "estimado" : "dispositivo") : "–",
+      "faltas de datos": s?.underruns ?? 0,
+      geometrías: scene?.stats().geometries ?? 0,
+      texturas: scene?.stats().textures ?? 0,
+      programas: scene?.stats().programs ?? 0,
+    });
+  }
+  void controller.poll(now);
+  if (controller.data !== loaded) {
+    loaded = controller.data;
+    if (controller.data) scene?.load(controller.data);
+  }
+  scene?.draw(controller.state);
+  raf = requestAnimationFrame(animationLoop);
+}
+raf = requestAnimationFrame(animationLoop);
+render();
+
+window.addEventListener("pagehide", () => {
+  cancelAnimationFrame(raf);
+  window.removeEventListener("keydown", onKey);
+  scene?.dispose();
+});

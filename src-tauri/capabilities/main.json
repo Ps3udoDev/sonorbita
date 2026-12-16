@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Permisos de la ventana principal",
+  "windows": ["main"],
+  "permissions": [
+    "allow-open-wav",
+    "allow-get-volume",
+    "allow-get-left",
+    "allow-play",
+    "allow-stop",
+    "allow-status"
+  ]
+}
