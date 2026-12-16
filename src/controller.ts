@@ -10,6 +10,11 @@ function text(e: unknown): string {
   return typeof m === "string" && m ? m : "No se pudo completar la acción. Inténtalo de nuevo.";
 }
 
+// The live state wins over the static Info.available captured at open time.
+export function outputFailed(data: DataSet | null, state: State | null): boolean {
+  return state ? state.phase === "error" : data?.info.available === false;
+}
+
 export function createController(api: Api, changed: () => void) {
   let epoch = 0; // bumped on open/play/stop: any in-flight status older than this is discarded
   let polling = false;
@@ -50,11 +55,14 @@ export function createController(api: Api, changed: () => void) {
 
     async play() {
       if (!c.data) return;
-      epoch++;
+      const mine = ++epoch;
       c.error = null;
       try {
-        c.state = await api.play(c.data.info.id);
+        const s = await api.play(c.data.info.id);
+        if (mine !== epoch) return; // another open/play/stop superseded this call
+        c.state = s;
       } catch (e) {
+        if (mine !== epoch) return;
         c.error = text(e);
       }
       changed();
@@ -62,10 +70,13 @@ export function createController(api: Api, changed: () => void) {
 
     async stop() {
       if (!c.data || !c.state) return;
-      epoch++;
+      const mine = ++epoch;
       try {
-        c.state = await api.stop(c.data.info.id, c.state.run);
+        const s = await api.stop(c.data.info.id, c.state.run);
+        if (mine !== epoch) return;
+        c.state = s;
       } catch (e) {
+        if (mine !== epoch) return;
         c.error = text(e);
       }
       changed();
@@ -78,7 +89,8 @@ export function createController(api: Api, changed: () => void) {
       lastPoll = nowMs;
       const mine = epoch;
       const { id } = c.data.info;
-      const run = c.state.run;
+      const prev = c.state;
+      const run = prev.run;
       try {
         const s = await api.status(id, run);
         if (mine === epoch && s.id === id && s.run === run) {
@@ -87,7 +99,8 @@ export function createController(api: Api, changed: () => void) {
         }
       } catch (e) {
         if (mine === epoch) {
-          c.error = text(e);
+          // Stop polling and offer the retry button instead of repeating the error at 30 Hz.
+          c.state = { ...prev, phase: "error", message: text(e) };
           changed();
         }
       } finally {

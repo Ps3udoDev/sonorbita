@@ -2,7 +2,7 @@ import "./style.css";
 import firma from "../docs/brand/sonorbita-inverso.svg?url";
 import simbolo from "../docs/brand/simbolo-inverso.svg?url";
 import { api } from "./api";
-import { createController } from "./controller";
+import { createController, outputFailed } from "./controller";
 
 document.body.innerHTML = `
   <main>
@@ -38,7 +38,7 @@ function fmt(frame: number): string {
 function render() {
   const { data, state, busy, error } = controller;
   const playing = state?.phase === "playing";
-  const failed = state?.phase === "error" || data?.info.available === false;
+  const failed = outputFailed(data, state);
   abrir.disabled = busy;
   tocar.disabled = busy || !data;
   tocar.textContent = failed ? "Reintentar salida" : "Reproducir";

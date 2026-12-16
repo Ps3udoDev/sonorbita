@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Api, State } from "./api";
-import { createController } from "./controller";
+import { createController, outputFailed } from "./controller";
 
 function fakeApi(): Api {
   let run = 0;
@@ -67,5 +67,45 @@ describe("controller", () => {
     a.open_wav = async () => null;
     await c.open();
     expect(c.data).not.toBeNull();
+  });
+
+  it("descarta play tardío si open termina antes", async () => {
+    const a = fakeApi();
+    const c = createController(a, () => {});
+    await c.open();
+    const late = Promise.withResolvers<State>();
+    a.play = () => late.promise;
+    const p = c.play();
+    a.open_wav = async () => ({ id: 2, name: "b.wav", frames: 48000, trimmed: false, available: true });
+    await c.open();
+    late.resolve({ id: 1, run: 1, frame: 5, estimated: false, phase: "playing", underruns: 0, message: null });
+    await p;
+    expect(c.data?.info.id).toBe(2);
+    expect(c.state).toBeNull();
+  });
+
+  it("un status rechazado deja la fase en error y detiene las consultas", async () => {
+    const a = fakeApi();
+    const c = createController(a, () => {});
+    await c.open();
+    await c.play();
+    a.status = async () => { throw { code: "x", message: "Sin salida." }; };
+    await c.poll(100);
+    expect(c.state?.phase).toBe("error");
+    expect(c.state?.message).toBe("Sin salida.");
+    vi.spyOn(a, "status");
+    await c.poll(500);
+    expect(a.status).not.toHaveBeenCalled();
+  });
+
+  it("outputFailed: el estado vivo manda sobre info.available", async () => {
+    const a = fakeApi();
+    const c = createController(a, () => {});
+    await c.open();
+    const d = { ...c.data!, info: { ...c.data!.info, available: false } };
+    expect(outputFailed(d, null)).toBe(true);
+    await c.play();
+    expect(outputFailed(d, c.state)).toBe(false);
+    expect(outputFailed(d, { ...c.state!, phase: "error" })).toBe(true);
   });
 });
