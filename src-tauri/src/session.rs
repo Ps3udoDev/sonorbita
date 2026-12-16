@@ -158,28 +158,53 @@ impl Session {
     }
 
     pub fn play(&mut self, id: u32) -> Result<State, AppError> {
+        self.play_with(id, Player::start)
+    }
+
+    /// `start` se inyecta para probar el fallo de salida sin dispositivo.
+    pub fn play_with(&mut self, id: u32, start: impl FnOnce(&Clip) -> Result<Player, AudioError>) -> Result<State, AppError> {
         self.slot(id)?;
+        if self.preparing {
+            return Err(AppError::new("busy", "Hay un archivo en preparación. Espera a que termine para reproducir."));
+        }
         self.refresh();
         self.player = None; // un segundo play reinicia desde cero
-        let started = Player::start(&self.slot(id)?.clip);
+        let started = start(&self.slot(id)?.clip);
         if let Some(s) = self.slot.as_mut() {
             s.info.available = started.is_ok();
         }
-        self.player = Some(started?);
-        self.run += 1;
-        let st = self.state(Phase::Playing, 0, false, 0, None);
-        self.last = Some(st.clone());
-        Ok(st)
+        match started {
+            Ok(p) => {
+                self.player = Some(p);
+                self.run += 1;
+                let st = self.state(Phase::Playing, 0, false, 0, None);
+                self.last = Some(st.clone());
+                Ok(st)
+            }
+            Err(e) => {
+                let err = AppError::from(e);
+                self.last = Some(self.state(Phase::Error, 0, false, 0, Some(err.message.clone())));
+                Err(err)
+            }
+        }
     }
 
     pub fn status(&mut self, id: u32, _run: u32) -> Result<State, AppError> {
         self.slot(id)?;
         self.refresh();
-        Ok(self.last.clone().unwrap_or_else(|| self.state(Phase::Stopped, 0, false, 0, None)))
+        Ok(self.current())
     }
 
-    pub fn stop(&mut self, id: u32, _run: u32) -> Result<State, AppError> {
+    fn current(&self) -> State {
+        self.last.clone().unwrap_or_else(|| self.state(Phase::Stopped, 0, false, 0, None))
+    }
+
+    /// Una orden de otra ejecución no actúa: devuelve el estado vigente.
+    pub fn stop(&mut self, id: u32, run: u32) -> Result<State, AppError> {
         self.slot(id)?;
+        if run != self.run {
+            return Ok(self.current());
+        }
         if let Some(mut p) = self.player.take() {
             let b = p.stop();
             let (phase, message) = if b.failed {
@@ -191,6 +216,6 @@ impl Session {
             };
             self.last = Some(self.state(phase, b.frame, b.estimated, b.underruns, message));
         }
-        Ok(self.last.clone().unwrap_or_else(|| self.state(Phase::Stopped, 0, false, 0, None)))
+        Ok(self.current())
     }
 }

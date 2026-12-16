@@ -31,10 +31,11 @@ pub async fn open_wav(app: AppHandle) -> Result<Option<Info>, AppError> {
     let a = app.clone();
     let done = tauri::async_runtime::spawn_blocking(move || {
         let r = prepare(&a);
+        let available = player::available();
         let state = a.state::<Mutex<Session>>();
         let mut s = lock(&state);
         match r {
-            Ok(Some((name, clip, volume))) => Ok(Some(s.install(name, clip, volume, player::available()))),
+            Ok(Some((name, clip, volume))) => Ok(Some(s.install(name, clip, volume, available))),
             Ok(None) => {
                 s.cancel_open();
                 Ok(None)
