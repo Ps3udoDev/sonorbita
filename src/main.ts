@@ -4,6 +4,7 @@ import simbolo from "../docs/brand/simbolo-inverso.svg?url";
 import { api } from "./api";
 import { createController, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
+import { createPanel } from "./metrics";
 
 document.body.innerHTML = `
   <main>
@@ -111,7 +112,19 @@ window.addEventListener("keydown", onKey);
 // One animation loop, one renderer: poll state, then draw the same state everywhere.
 let raf = 0;
 let loaded: unknown = null;
+const panel = import.meta.env.VITE_METRICS === "1" ? createPanel() : null;
 function animationLoop(now: number) {
+  if (panel) {
+    panel.frame(now);
+    const s = controller.state;
+    panel.show({
+      reloj: s ? (s.estimated ? "estimado" : "dispositivo") : "–",
+      "faltas de datos": s?.underruns ?? 0,
+      geometrías: scene?.stats().geometries ?? 0,
+      texturas: scene?.stats().textures ?? 0,
+      programas: scene?.stats().programs ?? 0,
+    });
+  }
   void controller.poll(now);
   if (controller.data !== loaded) {
     loaded = controller.data;

@@ -309,6 +309,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       dots.forEach((d) => (d.visible = started)); // sin punto en la vista previa inicial
       renderer.render(sceneTr, camera);
     },
+    stats: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0 }),
     reset() {
       controls.reset();
     },
