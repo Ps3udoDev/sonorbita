@@ -53,6 +53,55 @@ pub fn patron() -> Vec<i16> {
     p
 }
 
+/// WAV PCM16 estéreo 48 kHz silencioso, cabecera estándar de 44 bytes.
+pub fn wav(frames: usize) -> Vec<u8> {
+    let data = (frames * 4) as u32;
+    let mut b = Vec::with_capacity(44 + data as usize);
+    b.extend(b"RIFF");
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(48_000u32.to_le_bytes());
+    b.extend((48_000u32 * 4).to_le_bytes());
+    b.extend(4u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    b.resize(44 + data as usize, 0);
+    b
+}
+
+struct Temporal(std::path::PathBuf);
+
+impl Drop for Temporal {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn temporal() -> Temporal {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    Temporal(std::env::temp_dir().join(format!("sonorbita-{}-{}.wav", std::process::id(), n)))
+}
+
+/// Escribe `bytes` en un archivo temporal único, ejecuta `test` y lo borra aunque falle.
+pub fn with_file(bytes: &[u8], test: impl FnOnce(&std::path::Path)) {
+    let t = temporal();
+    std::fs::write(&t.0, bytes).unwrap();
+    test(&t.0);
+}
+
+/// Como `with_file`, pero con un archivo disperso de `len` bytes (sin escribirlos).
+pub fn with_sparse_file(len: u64, test: impl FnOnce(&std::path::Path)) {
+    let t = temporal();
+    std::fs::File::create(&t.0).unwrap().set_len(len).unwrap();
+    test(&t.0);
+}
+
 pub fn escribir(path: &std::path::Path) -> Result<(), hound::Error> {
     let spec = hound::WavSpec {
         channels: 2,
