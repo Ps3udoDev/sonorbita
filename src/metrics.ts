@@ -1,4 +1,4 @@
-﻿const ok = (xs: number[], n: number | null, pos: boolean) =>
+const ok = (xs: number[], n: number | null, pos: boolean) =>
   (n === null ? xs.length > 0 : xs.length === n) && xs.every((x) => Number.isFinite(x) && (!pos || x > 0))
 
 /** Resume cargas (5), intervalos de órbita activa y desfases (30) según §5.B. Lanza RangeError si faltan datos. */

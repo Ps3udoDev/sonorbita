@@ -64,6 +64,13 @@ export function createController(api: Api, changed: () => void) {
       } catch (e) {
         if (mine !== epoch) return;
         c.error = text(e);
+        // Rust keeps the Error phase in `last`; refresh so the button offers «Reintentar salida».
+        try {
+          const s = await api.status(c.data.info.id, c.state?.run ?? 0);
+          if (mine === epoch) c.state = s;
+        } catch {
+          /* keep the existing state */
+        }
       }
       changed();
     },

@@ -108,4 +108,15 @@ describe("controller", () => {
     expect(outputFailed(d, c.state)).toBe(false);
     expect(outputFailed(d, { ...c.state!, phase: "error" })).toBe(true);
   });
+
+  it("play rechazado refresca el estado y ofrece reintentar", async () => {
+    const a = fakeApi();
+    const c = createController(a, () => {});
+    await c.open();
+    a.play = async () => { throw { code: "no_output", message: "Sin salida." }; };
+    a.status = async () => ({ id: 1, run: 0, frame: 0, estimated: false, phase: "error", underruns: 0, message: "Sin salida." });
+    await c.play();
+    expect(outputFailed(c.data, c.state)).toBe(true);
+    expect(c.error).toBe("Sin salida.");
+  });
 });

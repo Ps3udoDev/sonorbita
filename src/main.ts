@@ -13,7 +13,7 @@ document.body.innerHTML = `
       <img class="simbolo" src="${simbolo}" alt="Sonórbita" width="32" height="32" />
     </header>
     <section class="controles">
-      <button type="button" id="abrir">Abrir WAV</button>
+      <button type="button" id="abrir" class="primario">Abrir WAV</button>
       <button type="button" id="tocar" disabled>Reproducir</button>
       <button type="button" id="parar" disabled>Detener</button>
     </section>
@@ -32,11 +32,11 @@ document.body.innerHTML = `
       <span class="dato">0 dB</span>
       <span>Más brillo, más energía</span>
     </div>
-    <p id="nombre"></p>
-    <p id="aviso"></p>
+    <p id="nombre" aria-live="polite"></p>
+    <p id="aviso" aria-live="polite"></p>
     <p id="tiempo" class="dato" aria-live="off">00:00,000</p>
     <progress id="progreso" max="1" value="0" aria-label="Progreso"></progress>
-    <p id="sync"></p>
+    <p id="sync" aria-live="polite"></p>
     <p id="error" role="alert"></p>
   </main>`;
 
@@ -56,14 +56,19 @@ function render() {
   const { data, state, busy, error } = controller;
   const playing = state?.phase === "playing";
   const failed = outputFailed(data, state);
-  abrir.disabled = busy;
+  abrir.disabled = busy || playing;
   tocar.disabled = busy || !data;
   tocar.textContent = failed ? "Reintentar salida" : "Reproducir";
+  tocar.classList.toggle("primario", !!data && !playing);
   parar.disabled = !playing;
-  $("nombre").textContent = data ? data.info.name : "";
+  $("nombre").textContent = data
+    ? `${data.info.name} · ${fmt(data.info.frames)} · WAV PCM 16 bits · estéreo · 48 kHz`
+    : "";
   $("aviso").textContent = data?.info.trimmed ? "Vista previa de los primeros 30 s" : "";
   $("tiempo").textContent = fmt(state?.frame ?? 0);
-  $<HTMLProgressElement>("progreso").value = data ? (state?.frame ?? 0) / data.info.frames : 0;
+  const prog = $<HTMLProgressElement>("progreso");
+  if (busy) prog.removeAttribute("value"); // indeterminate while preparing
+  else prog.value = data ? (state?.frame ?? 0) / data.info.frames : 0;
   $("sync").textContent = state?.estimated ? "Sincronía estimada" : "";
   $("error").textContent = error ?? state?.message ?? "";
 }

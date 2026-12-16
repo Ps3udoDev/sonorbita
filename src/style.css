@@ -2,6 +2,7 @@
   --fondo: #15152d;
   --texto: #f6f7fc;
   --trayectoria: #ada5ff;
+  --sobre-trayectoria: #15152d;
   --posicion: #ff9666;
   --tipo-interfaz: "Manrope", "Segoe UI", sans-serif;
   --tipo-datos: "IBM Plex Mono", Consolas, monospace;
@@ -28,7 +29,7 @@ header { display: flex; align-items: center; margin-bottom: 1.5rem; }
 .controles { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
 
 button {
-  font: 600 1rem/1.5 var(--tipo-interfaz);
+  font: 600 14px/20px var(--tipo-interfaz);
   color: var(--texto);
   background: transparent;
   border: 1px solid var(--trayectoria);
@@ -39,6 +40,8 @@ button {
 }
 button:hover:not(:disabled) { background: rgb(173 165 255 / 0.18); }
 button:focus-visible { outline: 2px solid var(--trayectoria); outline-offset: 2px; }
+button.primario { background: var(--trayectoria); color: var(--sobre-trayectoria); }
+button.primario:hover:not(:disabled) { background: var(--trayectoria); filter: brightness(1.1); }
 button:disabled { opacity: 0.45; cursor: default; }
 
 .dato { font: 500 1rem/1.5rem var(--tipo-datos); margin: 0.5rem 0; }
