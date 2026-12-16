@@ -79,6 +79,7 @@ try {
   $("diagnostico").textContent =
     "Esta ventana no puede dibujar con WebGL 2. Actualiza el controlador de vídeo; el audio sigue disponible.";
   $("escena").hidden = true;
+  document.querySelectorAll<HTMLElement>(".leyenda, .vistas").forEach((el) => (el.hidden = true));
   document.querySelectorAll<HTMLButtonElement>(".vistas button").forEach((b) => (b.disabled = true));
 }
 
@@ -98,6 +99,7 @@ function onKey(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target as HTMLElement;
   if (e.key === " ") {
+    if (e.repeat) return e.preventDefault();
     if (t.closest("button, a, input, select, textarea, summary")) return;
     e.preventDefault();
     if (controller.state?.phase === "playing") void controller.stop();

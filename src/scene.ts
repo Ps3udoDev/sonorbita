@@ -163,9 +163,11 @@ export function createScene(canvas: HTMLCanvasElement) {
   sceneTr.add(line);
   const dotGeo = geo(new THREE.BufferGeometry());
   dotGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
+  const dots: THREE.Points[] = [];
   for (const [color, size] of [[NOCHE, 13], [MELOCOTON, 7]] as const) {
     const p = new THREE.Points(dotGeo, mat(new THREE.PointsMaterial({ color, size, sizeAttenuation: false })));
     p.frustumCulled = false;
+    dots.push(p);
     sceneTr.add(p);
   }
   label("Canal izquierdo", sceneTr, fixed, new THREE.Vector3(0, 1.15, 0), 0.1);
@@ -183,6 +185,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   controls.minDistance = 1.5;
   controls.maxDistance = 12;
   controls.rotateSpeed = 3;
+  controls.keys = ["", "", ""]; // sin A/S/D de TrackballControls: el teclado lo gestiona key()
 
   function layout() {
     const ww = (1.5 * w) / (h / 2);
@@ -302,6 +305,8 @@ export function createScene(canvas: HTMLCanvasElement) {
           dot.needsUpdate = true;
         }
       }
+      const started = !!state && (state.phase === "playing" || state.frame > 0);
+      dots.forEach((d) => (d.visible = started)); // sin punto en la vista previa inicial
       renderer.render(sceneTr, camera);
     },
     reset() {
