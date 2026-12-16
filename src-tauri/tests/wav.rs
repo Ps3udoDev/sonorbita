@@ -22,6 +22,10 @@ fn rechaza_sufijo_truncado() {
     common::with_file(&b, |p| assert!(matches!(read_preview(p), Err(WavError::Malformed))));
     b[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
     common::with_file(&b, |p| assert!(read_preview(p).is_err()));
+    // RIFF consistente con el archivo; solo el tamaño de `data` desborda
+    let mut c = common::wav(48_000);
+    c[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+    common::with_file(&c, |p| assert!(matches!(read_preview(p), Err(WavError::Malformed))));
 }
 
 #[test]

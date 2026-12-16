@@ -77,6 +77,7 @@ fn data_len(f: &mut File, file_len: u64) -> Result<u64, WavError> {
 }
 
 pub fn read_preview(path: &Path) -> Result<Clip, WavError> {
+    // shortcut: mapped network drives (Z:) are not detected with std only; use GetDriveTypeW if remote files become a risk
     let s = path.to_string_lossy();
     if s.starts_with("\\\\") || s.starts_with("//") {
         return Err(WavError::NotLocal); // UNC, \\?\ y \\.\
