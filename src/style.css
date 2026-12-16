@@ -1,0 +1,19 @@
+:root {
+  --fondo: #15152d;
+  --texto: #f6f7fc;
+  --trayectoria: #ada5ff;
+  --posicion: #ff9666;
+  --tipo-interfaz: "Manrope", "Segoe UI", sans-serif;
+  --tipo-datos: "IBM Plex Mono", Consolas, monospace;
+}
+
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: var(--tipo-interfaz);
+}
+
+main {
+  padding: 1.5rem;
+}

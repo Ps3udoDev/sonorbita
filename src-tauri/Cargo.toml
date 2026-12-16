@@ -1,0 +1,27 @@
+[package]
+name = "sonorbita"
+version = "0.1.0"
+description = "Visor de audio estéreo Sonórbita"
+edition = "2024"
+
+[lib]
+name = "sonorbita_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+hound = "3.5"
+rustfft = "6"
+cpal = "0.18.2"
+tauri-plugin-dialog = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
