@@ -1,4 +1,6 @@
 pub mod analysis;
+pub mod clock;
+pub mod player;
 pub mod wav;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
