@@ -76,7 +76,10 @@ button[aria-pressed="true"] { background: rgb(173 165 255 / 0.28); }
 #diagnostico { color: var(--texto); }
 .leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0; }
 .leyenda .dato { margin: 0; }
-.gradiente { width: 10rem; height: 0.75rem; border-radius: 3px; background: linear-gradient(to right, #15152d, #ada5ff 60%, #f6f7fc); border: 1px solid var(--trayectoria); }
+/* Fondo calculado en main.ts con la tabla de src/energy.ts (bytes 1…255). */
+.gradiente { width: 10rem; height: 0.75rem; border-radius: 3px; border: 1px solid var(--trayectoria); }
+/* Ausencia (byte 0) = fondo Noche, con borde discontinuo para no confundirla con el extremo bajo. */
+.ausente { width: 0.75rem; height: 0.75rem; border-radius: 3px; background: var(--fondo); border: 1px dashed var(--texto); }
 
 [hidden] { display: none !important; }
 
@@ -91,7 +94,7 @@ button[aria-pressed="true"] { background: rgb(173 165 255 / 0.28); }
 
 .espectro { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0 0 0.5rem; }
 .espectro select { font: inherit; }
-.espectro input[type="range"] { width: 14rem; accent-color: var(--posicion); }
+.espectro input[type="range"] { width: 14rem; accent-color: var(--trayectoria); }
 .espectro input[type="range"]:focus-visible { outline: 2px solid var(--trayectoria); outline-offset: 2px; }
 .espectro .dato { margin: 0; min-width: 4.5rem; }
 

@@ -4,6 +4,7 @@ import type { DataSet } from "./controller";
 import { points, project, trace } from "./geometry";
 import { placeLabel, planeMargins, type Rect } from "./labels";
 import type { Presentation, Span } from "./presentation";
+import { CONTEXT, encodedLevel, LAVANDA, linearLevel, NIEBLA, NOCHE } from "./energy";
 import { applyShift, createCameras, cutoff, fitBox, formatHz, visibleLevel } from "./viewSettings";
 
 export type Mode = "volume" | "planes" | "trace";
@@ -41,33 +42,19 @@ export function clearFile<O extends { parent: Gone; o: unknown }, M extends { el
   return { res: replaceResources(f.res, []), objs: [], marks: f.marks.filter((m) => !m.file || (m.el.remove(), false)) };
 }
 
-const NOCHE = 0x15152d, NIEBLA = 0xf6f7fc, LAVANDA = 0xada5ff, MELOCOTON = 0xff9666;
+const MELOCOTON = 0xff9666;
 const RATE = 48000, BLOCK = 4800, BANDS = 96, SIDES = 17;
 // Escala Z: la duración completa (≤ 30 s) ocupa siempre ZLEN unidades; k = ZLEN / segundos.
 // Con 30 s: 0,1 unidad por segundo frente a 2 de ancho lateral. El tiempo crece alejándose de la cámara (−z).
 const ZLEN = 3;
 
-// Brillo = energía: Noche→Lavanda (0…0,6) y Lavanda→Niebla (0,6…1). Índice = byte 1…255.
-const LUT: THREE.Color[] = Array.from({ length: 256 }, (_, v) => {
-  const t = (v - 1) / 254;
-  return t < 0.6
-    ? new THREE.Color(NOCHE).lerp(new THREE.Color(LAVANDA), 0.3 + (t / 0.6) * 0.7)
-    : new THREE.Color(LAVANDA).lerp(new THREE.Color(NIEBLA), (t - 0.6) / 0.4);
-});
-
-const SRGB = LUT.map((c) => c.clone().convertLinearToSRGB());
-const BG = new THREE.Color(NOCHE).convertLinearToSRGB();
-const CONTEXT = 0.15; // opacidad del contexto fuera de la franja de enfoque
-
-/** Rellena la textura con el mismo corte que 3D; las columnas fuera de `range` se atenúan sin renormalizar. */
+/** Rellena la textura con el mismo corte y la misma tabla que 3D; fuera de `range` se atenúa sin renormalizar. */
 function paint(d: Uint8Array, arr: Uint8Array, w: number, h: number, db: number, range: [number, number] | null) {
   for (let r = 0; r < h; r++)
     for (let t = 0; t < w; t++) {
-      const v = visibleLevel(arr[t * h + r], db);
-      const c = v ? SRGB[v] : BG;
-      const a = range && (t < range[0] || t > range[1]) && v ? CONTEXT : 1;
+      const c = encodedLevel(visibleLevel(arr[t * h + r], db), !!range && (t < range[0] || t > range[1]));
       const i = (r * w + t) * 4;
-      d[i] = (c.r * a + BG.r * (1 - a)) * 255; d[i + 1] = (c.g * a + BG.g * (1 - a)) * 255; d[i + 2] = (c.b * a + BG.b * (1 - a)) * 255; d[i + 3] = 255;
+      d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
     }
 }
 
@@ -506,7 +493,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
       const col = new Float32Array(levels.length * 3);
       const info = new Float32Array(levels.length * 2);
       levels.forEach((v, i) => {
-        col[i * 3] = LUT[v].r; col[i * 3 + 1] = LUT[v].g; col[i * 3 + 2] = LUT[v].b;
+        const c = linearLevel(v);
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
         info[i * 2] = v; info[i * 2 + 1] = Math.floor((xyz[i * 3 + 2] * RATE) / BLOCK);
       });
       const g = geo(new THREE.BufferGeometry(), res);

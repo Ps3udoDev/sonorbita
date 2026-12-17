@@ -13,3 +13,14 @@ describe("createSpectrum", () => {
     expect([Array.from(left), Array.from(volume), { ...ctl.state }]).toEqual(before);
   });
 });
+
+describe("atajo de nivel", () => {
+  it("el atajo conserva el enfoque", () => {
+    const s = createSpectrum(() => {});
+    s.toggleFocus();
+    s.setDb(-45);
+    expect(s.state).toEqual({ db: -45, focus: true });
+    s.reset();
+    expect(s.state).toEqual({ db: -60, focus: false });
+  });
+});

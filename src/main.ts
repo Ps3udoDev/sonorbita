@@ -8,6 +8,7 @@ import { createPanel } from "./metrics";
 import { bindInspection } from "./inspection";
 import { formatFrame, formatSpan } from "./presentation";
 import { createSpectrum } from "./spectrum";
+import { legendGradient } from "./energy";
 import { createTraceSettings, traceLegend, type Delay, type Length } from "./traceSettings";
 import { cutoff } from "./viewSettings";
 
@@ -40,6 +41,7 @@ document.body.innerHTML = `
       <input type="range" id="nivel" min="-60" max="0" step="1" value="-60" list="marca-nivel" />
       <datalist id="marca-nivel"><option value="-45" label="−45"></option></datalist>
       <output id="nivel-valor" class="dato" for="nivel">−60 dB</output>
+      <button type="button" id="nivel-45">−45 dB</button>
       <button type="button" id="todo">Ver todo</button>
       <button type="button" id="enfoque" aria-pressed="false">Enfocar instante</button>
       <span id="sin-puntos" class="aviso-nivel" role="status" hidden>Sin puntos a este nivel</span>
@@ -58,6 +60,8 @@ document.body.innerHTML = `
       <span class="dato">−60 dB</span>
       <span class="gradiente" aria-hidden="true"></span>
       <span class="dato">0 dB</span>
+      <span class="ausente" aria-hidden="true"></span>
+      <span>Sin energía: fondo</span>
       <span>Más brillo, más energía</span>
       <span id="bloque" class="dato"></span>
       <span id="estado-enfoque" class="dato"></span>
@@ -122,6 +126,9 @@ const spectrum = createSpectrum((db, enfoque) => {
 const resetSpectrum = () => spectrum.reset();
 nivel.oninput = () => spectrum.setDb(Number(nivel.value));
 $("todo").onclick = resetSpectrum;
+// Por CSSOM: la CSP de producción (style-src 'self') bloquea atributos style en el HTML.
+document.querySelector<HTMLElement>(".gradiente")!.style.background = legendGradient();
+$("nivel-45").onclick = () => spectrum.setDb(-45); // conserva el enfoque, el tiempo y la cámara
 $("enfoque").onclick = () => spectrum.toggleFocus();
 
 const retardo = $<HTMLSelectElement>("retardo"), persistencia = $<HTMLSelectElement>("persistencia");
