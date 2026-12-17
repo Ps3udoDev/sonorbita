@@ -12,3 +12,8 @@ export function createTraceSettings(sink: (delay: Delay, length: Length) => void
     reset() { delay = 24; length = 4800; emit(); },
   };
 }
+
+/** Leyenda del microscopio (coma decimal), p. ej. «Canal izquierdo · Últimos 100 ms · Retardo 0,5 ms». */
+export function traceLegend(delay: Delay, length: Length): string {
+  return `Canal izquierdo · Últimos ${length / 48} ms · Retardo ${String(delay / 48).replace(".", ",")} ms`;
+}

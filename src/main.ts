@@ -6,7 +6,7 @@ import { createController, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
 import { createSpectrum } from "./spectrum";
-import { createTraceSettings, type Delay, type Length } from "./traceSettings";
+import { createTraceSettings, traceLegend, type Delay, type Length } from "./traceSettings";
 import { cutoff } from "./viewSettings";
 
 document.body.innerHTML = `
@@ -131,7 +131,7 @@ const trazo = createTraceSettings((d, l) => {
   retardo.value = String(d);
   persistencia.value = String(l);
   scene?.setTrace(d, l);
-  $("valores-trazo").textContent = `Canal izquierdo · retardo ${d / 48} ms · persistencia ${l / 48} ms`.replace(/(\d)\.(\d)/g, "$1,$2");
+  $("valores-trazo").textContent = traceLegend(d, l);
 });
 retardo.onchange = () => trazo.setDelay(Number(retardo.value) as Delay);
 persistencia.onchange = () => trazo.setLength(Number(persistencia.value) as Length);
