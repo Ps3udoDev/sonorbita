@@ -15,6 +15,13 @@ export function outputFailed(data: DataSet | null, state: State | null): boolean
   return state ? state.phase === "error" : data?.info.available === false;
 }
 
+export function describeSource(info: Info): string {
+  const { format, rate } = info.source;
+  const khz = `${rate / 1000}`.replace(".", ",") + " kHz";
+  const head = format === "mp3" ? "MP3" : "WAV PCM 16 bits";
+  return `${head} · estéreo · ${khz}${rate === 48000 ? "" : " → reproducción a 48 kHz"}`;
+}
+
 export function createController(api: Api, changed: () => void) {
   let epoch = 0; // bumped on open/play/stop: any in-flight status older than this is discarded
   let polling = false;
@@ -27,6 +34,7 @@ export function createController(api: Api, changed: () => void) {
     error: null as string | null,
 
     async open() {
+      if (c.busy || c.state?.phase === "playing") return;
       c.busy = true;
       c.error = null;
       changed();
@@ -37,7 +45,12 @@ export function createController(api: Api, changed: () => void) {
         // The new session is already installed natively: never keep showing the old one.
         c.data = null;
         c.state = null;
-        const [v, l] = await Promise.all([api.get_volume(info.id), api.get_left(info.id)]);
+        changed();
+        // Wait for both even if one fails: no transfer may outlive this call.
+        const [rv, rl] = await Promise.allSettled([api.get_volume(info.id), api.get_left(info.id)]);
+        if (rv.status === "rejected") throw rv.reason;
+        if (rl.status === "rejected") throw rl.reason;
+        const v = rv.value, l = rl.value;
         if (
           v.byteLength !== Math.ceil(info.frames / 4800) * 96 * 17 ||
           l.byteLength !== info.frames * 2
@@ -54,7 +67,7 @@ export function createController(api: Api, changed: () => void) {
     },
 
     async play() {
-      if (!c.data) return;
+      if (c.busy || !c.data) return;
       const mine = ++epoch;
       c.error = null;
       try {

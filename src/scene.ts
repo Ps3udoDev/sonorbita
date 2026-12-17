@@ -20,6 +20,16 @@ export function replaceResources(old: Res[], next: Res[]): Res[] {
   return next;
 }
 
+type Gone = { remove(o: never): void };
+
+/** Quita objetos, marcas y recursos del archivo actual y devuelve el hueco vacío; repetirlo no libera dos veces. */
+export function clearFile<O extends { parent: Gone; o: unknown }, M extends { el: { remove(): void }; file: boolean }>(
+  f: { res: Res[]; objs: O[]; marks: M[] },
+): { res: Res[]; objs: O[]; marks: M[] } {
+  for (const x of f.objs) x.parent.remove(x.o as never);
+  return { res: replaceResources(f.res, []), objs: [], marks: f.marks.filter((m) => !m.file || (m.el.remove(), false)) };
+}
+
 const NOCHE = 0x15152d, NIEBLA = 0xf6f7fc, LAVANDA = 0xada5ff, MELOCOTON = 0xff9666;
 const RATE = 48000, BLOCK = 4800, BANDS = 96, SIDES = 17;
 // Escala Z: la duración completa (≤ 30 s) ocupa siempre ZLEN unidades; k = ZLEN / segundos.
@@ -364,10 +374,16 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       delayMark.el.textContent = `Retardo ${nextDelay / 48} ms`.replace(".", ",");
       delayMark.len = delayMark.el.textContent.length;
     },
+    /** Escena vacía: sin puntos, imágenes 2D, cursor, trazo ni marcas del archivo; conserva renderizador y controles. */
+    clear() {
+      const r = clearFile({ res: file, objs: fileObjs, marks });
+      file = r.res; fileObjs = r.objs; marks = r.marks;
+      quads.length = 0; tex2d = []; ctxPts = null; data = null; traceEnd = -1;
+      trGeo.setDrawRange(0, 0);
+      cursors.forEach((c) => (c.position.x = 0));
+    },
     load(d: DataSet) {
-      for (const f of fileObjs) f.parent.remove(f.o);
-      fileObjs = []; quads.length = 0;
-      marks = marks.filter((m) => !m.file || (m.el.remove(), false));
+      api.clear();
       const res: Res[] = [];
       const add = (parent: THREE.Object3D, o: THREE.Object3D) => (parent.add(o), fileObjs.push({ parent, o }), o);
       data = d;
@@ -424,7 +440,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
           mark2d(t, i, fx, 0, ROW_Y[i] - 0.08, 0.5, true, true);
         }
       });
-      file = replaceResources(file, res);
+      file = res;
       SPATIAL.forEach(frame); // al cargar archivo se encuadran ambas
       layout();
     },

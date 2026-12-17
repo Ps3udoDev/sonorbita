@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activateControls, replaceResources } from "./scene";
+import { activateControls, clearFile, replaceResources } from "./scene";
 
 describe("replaceResources", () => {
   it("libera una vez los recursos exclusivos de cada archivo", () => {
@@ -31,5 +31,27 @@ describe("activateControls", () => {
     const volume = { enabled: true }, trace = { enabled: true };
     activateControls("volume", { volume, trace });
     expect([volume.enabled, trace.enabled]).toEqual([true, false]);
+  });
+});
+
+describe("clearFile", () => {
+  it("cargar → limpiar dos veces → cargar libera una vez cada recurso y no deja restos", () => {
+    const mk = (file: boolean) => ({ dispose: vi.fn(), remove: vi.fn(), file });
+    const slot = (res: { dispose(): void }[], o: object[], m: ReturnType<typeof mk>[]) => ({
+      res, objs: o.map((x) => ({ parent: { remove: vi.fn() }, o: x })), marks: m.map((x) => ({ el: x, file: x.file })),
+    });
+    const r1 = [mk(true), mk(true)], fixedMark = mk(false), fileMark = mk(true);
+    let f = slot(r1, [{}, {}], [fixedMark, fileMark]);
+    const parents = f.objs.map((x) => x.parent);
+    f = clearFile(f);
+    f = clearFile(f);
+    r1.forEach((r) => expect(r.dispose).toHaveBeenCalledTimes(1));
+    parents.forEach((p) => expect(p.remove).toHaveBeenCalledTimes(1));
+    expect(fileMark.remove).toHaveBeenCalledTimes(1);
+    expect(fixedMark.remove).not.toHaveBeenCalled();
+    expect([f.res.length, f.objs.length, f.marks.length]).toEqual([0, 0, 1]);
+    const r2 = [mk(true)];
+    f = clearFile({ ...f, res: r2 }); // un archivo nuevo ocupa el hueco; limpiar lo libera una sola vez
+    expect(r2[0].dispose).toHaveBeenCalledTimes(1);
   });
 });

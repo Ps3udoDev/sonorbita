@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Api, Info, State } from "./api";
-import { createController, outputFailed } from "./controller";
+import { createController, describeSource, outputFailed } from "./controller";
 
 const SRC: Info["source"] = { format: "wavPcm16", rate: 48000, channels: 2, saturated: 0, gapless: null };
 
@@ -120,5 +120,102 @@ describe("controller", () => {
     await c.play();
     expect(outputFailed(c.data, c.state)).toBe(true);
     expect(c.error).toBe("Sin salida.");
+  });
+
+  it("serializa las aperturas hasta recibir los dos bloques", async () => {
+    const a = fakeApi();
+    const open = vi.spyOn(a, "open_audio");
+    const play = vi.spyOn(a, "play");
+    const c = createController(a, () => {});
+    await c.open();
+    const gate = Promise.withResolvers<ArrayBuffer>();
+    a.get_left = () => gate.promise;
+    const first = c.open();
+    await Promise.resolve();
+    expect(c.busy).toBe(true);
+    expect(c.data).toBeNull();
+    const second = c.open();
+    await c.play();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(play).not.toHaveBeenCalled();
+    gate.resolve(new ArrayBuffer(10));
+    await Promise.all([first, second]);
+    expect(c.data).toBeNull();
+    expect(c.error).toMatch(/abrir/i);
+    expect(c.busy).toBe(false);
+  });
+
+  it("abrir durante la reproducción se ignora", async () => {
+    const a = fakeApi();
+    const open = vi.spyOn(a, "open_audio");
+    const c = createController(a, () => {});
+    await c.open();
+    await c.play();
+    await c.open();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("reproducir durante el selector se ignora y cancelar conserva todo", async () => {
+    const a = fakeApi();
+    const c = createController(a, () => {});
+    await c.open();
+    await c.play();
+    await c.stop();
+    const { data, state } = c;
+    const dialog = Promise.withResolvers<Info | null>();
+    a.open_audio = () => dialog.promise;
+    const play = vi.spyOn(a, "play");
+    const p = c.open();
+    await c.play();
+    expect(play).not.toHaveBeenCalled();
+    dialog.resolve(null);
+    await p;
+    expect(c.data).toBe(data);
+    expect(c.state).toBe(state);
+    expect(c.busy).toBe(false);
+  });
+
+  it("un fallo de transferencia espera ambas respuestas y deja la escena vacía", async () => {
+    const a = fakeApi();
+    const c = createController(a, () => {});
+    await c.open();
+    a.get_volume = async () => { throw { message: "Fallo de lectura." }; };
+    let leftDone = false;
+    a.get_left = async () => { await Promise.resolve(); await Promise.resolve(); leftDone = true; return new ArrayBuffer(96000); };
+    await c.open();
+    expect(leftDone).toBe(true);
+    expect(c.data).toBeNull();
+    expect(c.error).toBe("Fallo de lectura.");
+    const play = vi.spyOn(a, "play");
+    await c.play();
+    expect(play).not.toHaveBeenCalled();
+    a.get_volume = async () => new ArrayBuffer(16320); // reapertura posible
+    a.get_left = async () => new ArrayBuffer(96000);
+    await c.open();
+    expect(c.data).not.toBeNull();
+  });
+
+  it("sin salida, play reintenta con el mismo id sin reabrir ni transferir", async () => {
+    const a = fakeApi();
+    const c = createController(a, () => {});
+    await c.open();
+    a.play = async () => { throw { message: "Sin salida." }; };
+    a.status = async () => ({ id: 1, run: 0, frame: 0, estimated: false, phase: "error", underruns: 0, message: "Sin salida." });
+    await c.play();
+    const open = vi.spyOn(a, "open_audio"), vol = vi.spyOn(a, "get_volume"), left = vi.spyOn(a, "get_left");
+    const play = vi.fn(async (id: number) => ({ id, run: 1, frame: 0, estimated: false, phase: "playing" as const, underruns: 0, message: null }));
+    a.play = play;
+    await c.play();
+    expect(play).toHaveBeenCalledWith(1);
+    expect([open, vol, left].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+    expect(c.state?.phase).toBe("playing");
+  });
+});
+
+describe("describeSource", () => {
+  const info = (source: Info["source"]): Info => ({ id: 1, name: "x", frames: 1, trimmed: false, available: true, source });
+  it("describe MP3 con remuestreo y WAV a 48 kHz", () => {
+    expect(describeSource(info({ ...SRC, format: "mp3", rate: 44100 }))).toBe("MP3 · estéreo · 44,1 kHz → reproducción a 48 kHz");
+    expect(describeSource(info(SRC))).toBe("WAV PCM 16 bits · estéreo · 48 kHz");
   });
 });

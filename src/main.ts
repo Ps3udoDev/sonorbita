@@ -2,7 +2,7 @@ import "./style.css";
 import firma from "../docs/brand/sonorbita-inverso.svg?url";
 import simbolo from "../docs/brand/simbolo-inverso.svg?url";
 import { api } from "./api";
-import { createController, outputFailed } from "./controller";
+import { createController, describeSource, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
 import { createSpectrum } from "./spectrum";
@@ -81,10 +81,14 @@ function render() {
   tocar.textContent = failed ? "Reintentar salida" : "Reproducir";
   tocar.classList.toggle("primario", !!data && !playing);
   parar.disabled = !playing;
-  $("nombre").textContent = data
-    ? `${data.info.name} · ${fmt(data.info.frames)} · ${data.info.source.format === "mp3" ? "MP3" : "WAV PCM 16 bits"} · estéreo · ${data.info.source.rate / 1000} kHz`
+  $("nombre").textContent = data ? data.info.name : "";
+  $("aviso").textContent = data
+    ? [
+        describeSource(data.info),
+        data.info.trimmed ? "primeros 30 s" : fmt(data.info.frames),
+        data.info.source.gapless === false ? "inicio aproximado: el MP3 no declara su retardo" : "",
+      ].filter(Boolean).join(" · ")
     : "";
-  $("aviso").textContent = data?.info.trimmed ? "Vista previa de los primeros 30 s" : "";
   $("tiempo").textContent = fmt(state?.frame ?? 0);
   const prog = $<HTMLProgressElement>("progreso");
   if (busy) prog.removeAttribute("value"); // indeterminate while preparing
@@ -181,12 +185,14 @@ function animationLoop(now: number) {
       geometrías: scene?.stats().geometries ?? 0,
       texturas: scene?.stats().textures ?? 0,
       programas: scene?.stats().programs ?? 0,
+      saturaciones: controller.data?.info.source.saturated ?? "–",
     });
   }
   void controller.poll(now);
   if (controller.data !== loaded) {
     loaded = controller.data;
-    if (controller.data) {
+    if (!controller.data) scene?.clear();
+    else {
       scene?.load(controller.data);
       maxByte = controller.data.volume.reduce((m, b) => (b > m ? b : m), 0);
       resetSpectrum();
