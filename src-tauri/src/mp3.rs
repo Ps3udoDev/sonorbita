@@ -140,11 +140,19 @@ pub fn decode(mut file: File) -> Result<Preview, ImportError> {
         enable_gapless: true,
         ..Default::default()
     };
-    // symphonia 0.5.5 resta retardo y relleno del Xing sin comprobar: uno incoherente desborda.
+    // symphonia 0.5.5 calcula num_frames·1152 − retardo − relleno sin comprobar. Con un Xing
+    // incoherente eso entra en pánico en depuración (catch_unwind) y da la vuelta en release
+    // (overflow-checks desactivado), dejando un n_frames imposible para un recuento u32.
     let mut reader = catch_unwind(AssertUnwindSafe(|| MpaReader::try_new(mss, &opts)))
         .map_err(|_| ImportError::Decode)?
         .map_err(|_| ImportError::Decode)?;
     let params = reader.tracks()[0].codec_params.clone();
+    if params
+        .n_frames
+        .is_some_and(|n| n > u64::from(u32::MAX) * FRAME as u64)
+    {
+        return Err(ImportError::Decode);
+    }
     // Solo una etiqueta LAME/Lavc reconocida declara retardo (> 0) y relleno fiables.
     let gapless = params.delay.is_some_and(|d| d > 0);
     let mut decoder =
