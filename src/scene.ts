@@ -4,7 +4,7 @@ import type { DataSet } from "./controller";
 import { points, project, trace } from "./geometry";
 import { placeLabel, planeMargins, type Rect } from "./labels";
 import type { Presentation, Span } from "./presentation";
-import { createCameras, cutoff, fitDistance, formatHz, visibleLevel } from "./viewSettings";
+import { applyShift, createCameras, cutoff, fitBox, formatHz, visibleLevel } from "./viewSettings";
 
 export type Mode = "volume" | "planes" | "trace";
 type Res = { dispose(): void };
@@ -348,23 +348,28 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
   activateControls(mode, controls); // solo el modo activo recibe el ratón desde el arranque
   type Spatial = "volume" | "trace";
   const SPATIAL: Spatial[] = ["volume", "trace"];
-  // Radios de la caja envolvente centrada en el origen: volumen 2×1×3, cubo del microscopio 2×2×2.
-  const RADIUS: Record<Spatial, number> = { volume: Math.hypot(1, 0.5, 1.5), trace: Math.sqrt(3) };
-  const home: Record<Spatial, { pos: THREE.Vector3; up: THREE.Vector3 }> = {
-    volume: { pos: new THREE.Vector3(), up: new THREE.Vector3() },
-    trace: { pos: new THREE.Vector3(), up: new THREE.Vector3() },
+  // Semiejes de la caja completa centrada en el origen (silencio incluido): volumen 2×1×3, cubo del microscopio 2×2×2.
+  const HALF: Record<Spatial, THREE.Vector3> = { volume: new THREE.Vector3(1, 0.5, 1.5), trace: new THREE.Vector3(1, 1, 1) };
+  const home: Record<Spatial, { pos: THREE.Vector3; up: THREE.Vector3; shift: THREE.Vector2 }> = {
+    volume: { pos: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0), shift: new THREE.Vector2() },
+    trace: { pos: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0), shift: new THREE.Vector2() },
   };
-  let fitAspect = 1;
   const defaultDir = cameras.volume.position.clone().normalize();
+  /** Pose de referencia para el aspecto actual de la cámara: distancia y desplazamiento de las esquinas proyectadas. */
+  function fit(k: Spatial) {
+    const { distance, shift } = fitBox(HALF[k], defaultDir, cameras[k].aspect);
+    home[k].pos.copy(defaultDir).multiplyScalar(distance);
+    home[k].shift.copy(shift);
+    controls[k].maxDistance = Math.max(20, 2 * distance); // el límite nunca recorta el encuadre inicial
+  }
   /** Encuadra una cámara con la dirección por defecto y la guarda como posición de restablecer. */
   function frame(k: Spatial) {
     const cam = cameras[k];
-    cam.up.set(0, 1, 0);
+    fit(k);
+    cam.up.copy(home[k].up);
     cam.zoom = 1;
-    cam.position.copy(defaultDir).multiplyScalar(fitDistance(RADIUS[k], cam.aspect));
-    cam.updateProjectionMatrix();
-    home[k].pos.copy(cam.position);
-    home[k].up.copy(cam.up);
+    cam.position.copy(home[k].pos);
+    applyShift(cam, home[k].shift);
   }
   SPATIAL.forEach(frame);
   const active = (): Spatial => (mode === "trace" ? "trace" : "volume");
@@ -406,15 +411,14 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
     const next = w / h;
     for (const k of SPATIAL) {
       const cam = cameras[k];
-      // misma dirección y distancia relativa al encuadre ideal; el zoom no se toca
-      const f = fitDistance(RADIUS[k], next) / fitDistance(RADIUS[k], fitAspect);
-      cam.position.multiplyScalar(f);
-      home[k].pos.multiplyScalar(f);
+      // misma dirección, vertical y distancia relativa al encuadre de referencia; el zoom manual se conserva
+      const ratio = cam.position.length() / home[k].pos.length();
       cam.aspect = next;
-      cam.updateProjectionMatrix();
+      fit(k);
+      cam.position.setLength(ratio * home[k].pos.length());
+      applyShift(cam, home[k].shift);
       controls[k].handleResize();
     }
-    fitAspect = next;
     measure();
     layout();
   }
@@ -620,7 +624,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
       cameras[k].position.copy(home[k].pos);
       cameras[k].up.copy(home[k].up);
       cameras[k].zoom = 1;
-      cameras[k].updateProjectionMatrix();
+      applyShift(cameras[k], home[k].shift);
       controls[k].update();
     },
     /** Teclas de cámara: flechas rotan, +/− acercan. Devuelve true si la tecla se consumió. */
