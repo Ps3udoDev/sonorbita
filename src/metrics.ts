@@ -37,21 +37,73 @@ export function createIntervals() {
   }
 }
 
-/** Panel local (solo VITE_METRICS=1): intervalos por pasada y contadores; plegable, en el flujo; no escribe ni envía nada. */
-export function createPanel() {
+export type Sample = {
+  id: number; run: number; frame: number
+  clock: "device" | "estimated" | "manual"
+  asked: number | null; received: number | null; drawn: number
+}
+
+/** Anillo en memoria de una pasada: solo registra entre start() y stop(); al desbordar conserva lo último y lo señala. */
+export function createTrace(capacity = 16384) {
+  const buf: Sample[] = new Array(capacity)
+  let n = 0
+  let on = false
+  let over = false
+  return {
+    start() { n = 0; over = false; on = true },
+    append(s: Sample) {
+      if (!on) return
+      if (n >= capacity) over = true
+      buf[n++ % capacity] = s
+    },
+    stop(): readonly Sample[] {
+      if (!on) return []
+      on = false
+      const len = Math.min(n, capacity)
+      return Array.from({ length: len }, (_, i) => buf[(n - len + i) % capacity])
+    },
+    /** La pasada perdió filas: no sirve como evidencia. */
+    overflowed: () => over,
+  }
+}
+
+/** pass si p+U ≤ 50, fail si p−U > 50, pending en el resto o con datos inválidos. */
+export function syncVerdict(p95: number, uncertainty: number): "pass" | "fail" | "pending" {
+  if (!Number.isFinite(p95) || !Number.isFinite(uncertainty) || uncertainty < 0) return "pending"
+  if (p95 + uncertainty <= 50) return "pass"
+  return p95 - uncertainty > 50 ? "fail" : "pending"
+}
+
+/** Panel local (solo VITE_METRICS=1): intervalos por pasada y contadores; plegable, en una fila reservada de main; no escribe ni envía nada. */
+export function createPanel(host: HTMLElement) {
   const box = document.createElement("details")
   box.id = "metricas"
   box.innerHTML = `<summary>Mediciones</summary><div class="metricas-botones"><button type="button" data-m="start">Iniciar pasada</button><button type="button" data-m="stop">Terminar pasada</button></div><pre></pre>`
-  document.body.append(box)
+  host.append(box)
   const pre = box.querySelector("pre") as HTMLPreElement
   const rec = createIntervals()
+  const trace = createTrace()
+  const tsv = document.createElement("details")
+  tsv.innerHTML = `<summary>Filas</summary><textarea readonly rows="6" aria-label="Filas de la pasada"></textarea>`
+  box.append(tsv)
+  const area = tsv.querySelector("textarea") as HTMLTextAreaElement
+  let trows: readonly Sample[] = []
+  let incomplete = false
   let recording = false
   let pass: number[] = []
   let shown = 0
-  box.querySelector("[data-m=start]")!.addEventListener("click", () => ((recording = true), rec.start()))
-  box.querySelector("[data-m=stop]")!.addEventListener("click", () => ((pass = rec.stop()), (recording = false)))
+  box.querySelector("[data-m=start]")!.addEventListener("click", () => ((recording = true), rec.start(), trace.start(), (trows = []), (incomplete = false), (area.value = "")))
+  box.querySelector("[data-m=stop]")!.addEventListener("click", () => {
+    incomplete = trace.overflowed()
+    trows = trace.stop()
+    pass = rec.stop()
+    recording = false
+    // Se construye una sola vez al detener, no por cuadro.
+    area.value = ["id\trun\ttrama\treloj\tpedido\trecibido\tdibujo", ...trows.map((r) => [r.id, r.run, r.frame, r.clock, r.asked ?? "", r.received ?? "", r.drawn].join("\t"))].join("\n")
+  })
   return {
     frame: (now: number) => rec.frame(now),
+    record: (s: Sample) => trace.append(s),
     show(extra: Record<string, string | number>) {
       const now = performance.now()
       if (now - shown < 250) return // como mucho 4 actualizaciones por segundo
@@ -65,6 +117,11 @@ export function createPanel() {
         intervalos: iv.length,
         "≤ 33,4 ms": iv.length ? `${((100 * ok) / iv.length).toFixed(1)} %` : "–",
         "p95 intervalo": s.length ? `${s[Math.floor(s.length * 0.95)].toFixed(1)} ms` : "–",
+        filas: recording ? "grabando" : incomplete ? "incompleta (desbordó, descartar)" : trows.length,
+        "dibujo − recibido p95": (() => {
+          const d = trows.filter((r) => r.received !== null).map((r) => r.drawn - r.received!).sort((a, b) => a - b)
+          return !recording && !incomplete && d.length ? `${d[Math.floor(d.length * 0.95)].toFixed(1)} ms` : "–"
+        })(),
         ...extra,
       }
       pre.textContent = Object.entries(rows).map(([k, v]) => `${k}: ${v}`).join("\n")

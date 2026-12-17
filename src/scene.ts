@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
-import type { State } from "./api";
 import type { DataSet } from "./controller";
 import { points, project, trace } from "./geometry";
-import { createCameras, cutoff, fitDistance, focusRange, formatHz, visibleLevel } from "./viewSettings";
+import { placeLabel, planeMargins, type Rect } from "./labels";
+import type { Presentation, Span } from "./presentation";
+import { CONTEXT, encodedLevel, LAVANDA, linearLevel, NIEBLA, NOCHE } from "./energy";
+import { applyShift, createCameras, cutoff, fitBox, formatHz, visibleLevel } from "./viewSettings";
 
 export type Mode = "volume" | "planes" | "trace";
 type Res = { dispose(): void };
@@ -20,6 +22,16 @@ export function replaceResources(old: Res[], next: Res[]): Res[] {
   return next;
 }
 
+export type Indicators = { marker: "none" | "selection" | "audio"; tip: boolean; range: Span | null };
+
+/** Qué indicadores se ven: selección (violeta, rombo), escucha o último instante presentado (naranja) o ninguno. La punta exige una terna: F > 2d. */
+export function indicators(p: Presentation | null, delay: number): Indicators {
+  const marker: Indicators["marker"] = !p ? "none"
+    : p.kind === "inspection" ? "selection"
+    : p.kind === "playing" || p.kind === "ended" || p.frame > 0 ? "audio" : "none";
+  return { marker, tip: marker !== "none" && p!.frame > 2 * delay, range: marker === "none" ? null : p!.focus };
+}
+
 type Gone = { remove(o: never): void };
 
 /** Quita objetos, marcas y recursos del archivo actual y devuelve el hueco vacío; repetirlo no libera dos veces. */
@@ -30,33 +42,19 @@ export function clearFile<O extends { parent: Gone; o: unknown }, M extends { el
   return { res: replaceResources(f.res, []), objs: [], marks: f.marks.filter((m) => !m.file || (m.el.remove(), false)) };
 }
 
-const NOCHE = 0x15152d, NIEBLA = 0xf6f7fc, LAVANDA = 0xada5ff, MELOCOTON = 0xff9666;
+const MELOCOTON = 0xff9666;
 const RATE = 48000, BLOCK = 4800, BANDS = 96, SIDES = 17;
 // Escala Z: la duración completa (≤ 30 s) ocupa siempre ZLEN unidades; k = ZLEN / segundos.
 // Con 30 s: 0,1 unidad por segundo frente a 2 de ancho lateral. El tiempo crece alejándose de la cámara (−z).
 const ZLEN = 3;
 
-// Brillo = energía: Noche→Lavanda (0…0,6) y Lavanda→Niebla (0,6…1). Índice = byte 1…255.
-const LUT: THREE.Color[] = Array.from({ length: 256 }, (_, v) => {
-  const t = (v - 1) / 254;
-  return t < 0.6
-    ? new THREE.Color(NOCHE).lerp(new THREE.Color(LAVANDA), 0.3 + (t / 0.6) * 0.7)
-    : new THREE.Color(LAVANDA).lerp(new THREE.Color(NIEBLA), (t - 0.6) / 0.4);
-});
-
-const SRGB = LUT.map((c) => c.clone().convertLinearToSRGB());
-const BG = new THREE.Color(NOCHE).convertLinearToSRGB();
-const CONTEXT = 0.15; // opacidad del contexto fuera de la franja de enfoque
-
-/** Rellena la textura con el mismo corte que 3D; las columnas fuera de `range` se atenúan sin renormalizar. */
+/** Rellena la textura con el mismo corte y la misma tabla que 3D; fuera de `range` se atenúa sin renormalizar. */
 function paint(d: Uint8Array, arr: Uint8Array, w: number, h: number, db: number, range: [number, number] | null) {
   for (let r = 0; r < h; r++)
     for (let t = 0; t < w; t++) {
-      const v = visibleLevel(arr[t * h + r], db);
-      const c = v ? SRGB[v] : BG;
-      const a = range && (t < range[0] || t > range[1]) && v ? CONTEXT : 1;
+      const c = encodedLevel(visibleLevel(arr[t * h + r], db), !!range && (t < range[0] || t > range[1]));
       const i = (r * w + t) * 4;
-      d[i] = (c.r * a + BG.r * (1 - a)) * 255; d[i + 1] = (c.g * a + BG.g * (1 - a)) * 255; d[i + 2] = (c.b * a + BG.b * (1 - a)) * 255; d[i + 3] = 255;
+      d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
     }
 }
 
@@ -85,7 +83,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
+export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, guide?: HTMLElement) {
   // Lanza si no hay WebGL 2: main.ts muestra el diagnóstico.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -100,7 +98,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   let w = 1, h = 1;
 
   // Marcas en coordenadas de pantalla (HTML, ≥ 13 px): se proyectan cada cuadro y nunca se invierten al girar.
-  type Mark = { el: HTMLElement; parent: THREE.Object3D; pos: THREE.Vector3; mode: Mode; essential: boolean; ax: number; file: boolean; len: number; at?: { row: number; fx: number; dx: number; y: number } };
+  // `at`: marca 2D anclada a su fila; lateral (eje), título o extremo temporal. w/h: medidas reales en px CSS.
+  type Mark = { el: HTMLElement; parent: THREE.Object3D; pos: THREE.Vector3; mode: Mode; essential: boolean; ax: number; file: boolean; w: number; h: number; tie?: HTMLElement; at?: { row: number; fx: number; y: number; side: "axis" | "title" | "end" } };
   let marks: Mark[] = [];
   const mark = (text: string, parent: THREE.Object3D, pos: THREE.Vector3, mode: Mode, essential: boolean, ax = 0.5, file = false, at?: Mark["at"]) => {
     const el = document.createElement("span");
@@ -108,40 +107,86 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     el.textContent = text;
     el.hidden = true;
     overlay?.appendChild(el);
-    marks.push({ el, parent, pos, mode, essential, ax, file, len: text.length, at });
+    marks.push({ el, parent, pos, mode, essential, ax, file, w: 0, h: 0, at });
   };
-  const guide = overlay?.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
-  const GUIDE: Record<Mode, string> = {
-    volume: "Inicio: 0 s. El tiempo avanza hacia el fondo · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
-    trace: "Muestra solo el canal izquierdo: x = L[n], y = L[n−d], z = L[n−2d]. El origen es el silencio; el tiempo avanza a lo largo del trazo hasta la punta naranja",
-    planes: "Arriba: frecuencia (graves abajo, agudos arriba). Abajo: balance (Izquierda/Derecha). El tiempo avanza hacia la derecha",
-  };
-  if (guide) guide.textContent = GUIDE.volume;
-  function placeMarks(camV: THREE.Camera) {
-    const placed: Array<[number, number, number, number]> = [];
+  /** Mide fuera del bucle de dibujo (al cambiar texto, fuente o tamaño); al girar se reutilizan las medidas. */
+  function measure(list: Mark[] = marks) {
+    const was = list.map((m) => m.el.hidden);
+    list.forEach((m) => (m.el.hidden = false)); // un solo reflujo para todo el lote
+    for (const m of list) {
+      m.w = m.el.offsetWidth || (m.el.textContent?.length ?? 0) * 8; // sin capa visible: estimación hasta la próxima medida
+      m.h = Math.max(13, m.el.offsetHeight);
+    }
+    list.forEach((m, i) => (m.el.hidden = was[i]));
+  }
+  const setText = (m: Mark, t: string) => { if (m.el.textContent !== t) { m.el.textContent = t; measure([m]); } };
+  const ownGuide = !guide && !!overlay; // sin fila propia, la guía vive en la capa de marcas
+  if (ownGuide) guide = overlay!.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
+  let end = "el final"; // duración del archivo cargado, para la guía
+  // Texto fijo por modo y archivo: extremos y orientación siempre presentes, nunca cambia al girar (no redimensiona el lienzo).
+  const guideFor = (m: Mode) => ({
+    volume: `Tiempo de 0 s (origen) a ${end} (final) · Frecuencia de ${formatHz(0)} (abajo) a ${formatHz(1)} (arriba) · Izquierda y Derecha son los canales del audio, no de la pantalla`,
+    trace: "Canal izquierdo: x = L[n], y = L[n−d], z = L[n−2d], con el retardo d y la persistencia elegidos. El origen es el silencio; el tiempo avanza a lo largo del trazo hasta la punta naranja",
+    planes: "Arriba: eje Frecuencia (graves abajo, agudos arriba). Abajo: eje Balance (Izquierda/Derecha). El tiempo avanza hacia la derecha",
+  })[m];
+  const setGuide = (t: string) => { if (guide && guide.textContent !== t) guide.textContent = t; };
+  setGuide(guideFor("volume"));
+  /** Esenciales primero; cada marca prueba su sitio y alrededores. Sin espacio se ocultan: la guía ya nombra extremos y orientación. */
+  function placeMarks(camV: THREE.PerspectiveCamera) {
+    const used: Rect[] = [];
     const v = new THREE.Vector3();
     for (const essential of [true, false])
       for (const m of marks) {
         if (m.essential !== essential) continue;
-        const cam = m.at ? cams[m.at.row] : camV;
-        const hh = m.at ? h / 2 : h, off = m.at ? m.at.row * hh : 0; // filas 2D: mitades de la ventana
-        const ok = m.mode === mode && (v.copy(m.pos), m.parent.localToWorld(v), v.project(cam), v.z < 1 && Math.abs(v.x) <= 1.02 && Math.abs(v.y) <= 1.02);
-        let hide = !ok;
-        if (ok) {
-          const bw = m.len * 8.5 + 6, bh = 18, x = ((v.x + 1) / 2) * w, y = off + ((1 - v.y) / 2) * hh;
-          const r: [number, number, number, number] = [x - bw * m.ax, y - bh / 2, x - bw * m.ax + bw, y + bh / 2];
-          // las marcas intermedias ceden si se cruzan con otra ya colocada
-          hide = !essential && placed.some((p) => r[0] < p[2] && r[2] > p[0] && r[1] < p[3] && r[3] > p[1]);
-          if (!hide) {
-            placed.push(r);
-            m.el.style.transform = `translate(${x}px,${y}px) translate(${-m.ax * 100}%,-50%)`;
+        let r: Rect | null = null;
+        if (m.mode === mode) {
+          const cam = m.at ? cams[m.at.row] : camV;
+          const hh = m.at ? h / 2 : h, off = m.at ? m.at.row * hh : 0; // filas 2D: mitades de la ventana
+          v.copy(m.pos); m.parent.localToWorld(v); v.applyMatrix4(cam.matrixWorldInverse);
+          // en coordenadas de cámara: detrás de ella (o pegado) no hay proyección válida
+          if (-v.z > cam.near && (v.applyMatrix4(cam.projectionMatrix), Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1)) {
+            const sx = ((v.x + 1) / 2) * w, sy = off + ((1 - v.y) / 2) * hh;
+            const c = { x: sx - m.w * m.ax, y: sy - m.h / 2, w: m.w, h: m.h };
+            r = placeLabel(c, { x: 0, y: off, w, h: hh }, used);
+            if (r) {
+              used.push(r);
+              m.el.style.transform = `translate(${r.x}px,${r.y}px)`;
+              tie(m, r.x === c.x && r.y === c.y ? null : [sx - r.x, sy - r.y], r);
+            }
           }
         }
-        m.el.hidden = hide;
+        m.el.hidden = !r;
       }
+  }
+  /** Línea de referencia de una marca desplazada hacia su anclaje (coordenadas relativas a la caja). */
+  function tie(m: Mark, anchor: [number, number] | null, r: Rect) {
+    if (!anchor) { if (m.tie) m.tie.hidden = true; return; }
+    m.tie ??= Object.assign(document.createElement("i"), { className: "enlace" });
+    if (m.tie.parentNode !== m.el) m.el.append(m.tie); // textContent la retira al cambiar el texto
+    const nx = Math.min(Math.max(anchor[0], 0), r.w), ny = Math.min(Math.max(anchor[1], 0), r.h);
+    const dx = anchor[0] - nx, dy = anchor[1] - ny;
+    m.tie.hidden = false;
+    m.tie.style.width = `${Math.hypot(dx, dy)}px`;
+    m.tie.style.transform = `translate(${nx}px,${ny}px) rotate(${Math.atan2(dy, dx)}rad)`;
   }
   const mat = <T extends THREE.Material>(m: T, res: Res[] = fixed) => (res.push(m), m);
   const geo = <T extends THREE.BufferGeometry>(g: T, res: Res[] = fixed) => (res.push(g), g);
+  // Materiales del marcador temporal: naranja al escuchar, violeta (Lavanda sobre Noche) al inspeccionar.
+  const tinted: Array<{ color: THREE.Color }> = [];
+  const tint = <T extends THREE.Material & { color: THREE.Color }>(m: T) => (tinted.push(m), mat(m));
+  const rhombs: THREE.Object3D[] = [], rhombs2d: THREE.Object3D[] = []; // rombo de selección con borde Noche, solo en inspección
+  const rhombGeo = geo(new THREE.CircleGeometry(1, 4));
+  const rhombus = (parent: THREE.Object3D, x: number, y: number, z: number, r: number) => {
+    const g = new THREE.Group();
+    for (const [color, sc, dz] of [[NOCHE, 1.5, 0], [LAVANDA, 1, 0.001]] as const) {
+      const m = new THREE.Mesh(rhombGeo, mat(new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })));
+      m.scale.set(r * sc, r * sc, 1); m.position.z = dz; m.renderOrder = 6;
+      g.add(m);
+    }
+    g.position.set(x, y, z);
+    parent.add(g);
+    rhombs.push(g);
+  };
   const lines = (pts: number[][], res: Res[] = fixed, color = NIEBLA) =>
     new THREE.LineSegments(
       geo(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), res),
@@ -160,16 +205,17 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const playPlane = new THREE.Group();
   playPlane.add(new THREE.Mesh(
     geo(new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0)),
-    mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })),
+    tint(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })),
   ));
   const border = new THREE.LineLoop(
     geo(new THREE.BufferGeometry().setFromPoints([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(x, y, 0)))),
     mat(new THREE.LineBasicMaterial({ color: NOCHE })),
   );
   playPlane.add(border);
-  const edge = new THREE.LineLoop(border.geometry, mat(new THREE.LineBasicMaterial({ color: MELOCOTON }))); // contorno naranja sobre borde Noche
+  const edge = new THREE.LineLoop(border.geometry, tint(new THREE.LineBasicMaterial({ color: MELOCOTON }))); // contorno naranja sobre borde Noche
   border.scale.set(1.01, 1.01, 1);
   playPlane.add(edge);
+  rhombus(playPlane, 0, 1.1, 0, 0.06);
   vol.add(playPlane);
   const volData = new THREE.Group();
   vol.add(volData);
@@ -183,24 +229,26 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const cursors = ROW_Y.map((yo) => {
     const g = new THREE.Group();
     const bar = (cw: number, color: number, z: number) => {
-      const m = new THREE.Mesh(geo(new THREE.PlaneGeometry(1, 1)), mat(new THREE.MeshBasicMaterial({ color })));
+      const m = new THREE.Mesh(geo(new THREE.PlaneGeometry(1, 1)), color === MELOCOTON ? tint(new THREE.MeshBasicMaterial({ color })) : mat(new THREE.MeshBasicMaterial({ color })));
       m.scale.set(cw, 1.04, 1); m.position.z = z;
       g.add(m);
     };
     bar(0.02, NOCHE, 0.1); bar(0.008, MELOCOTON, 0.2); // borde Noche sobre los datos
     g.position.y = yo + 0.5;
+    rhombus(g, 0, 0, 0.25, 1); // tamaño y altura en px: layout()
+    rhombs2d.push(rhombs[rhombs.length - 1]);
     scenePl.add(g);
     return g;
   });
-  const yFor = (row: number, y: number) => ROW_Y[row] + y;
-  const mark2d = (t: string, row: number, fx: number, dx: number, y: number, ax: number, essential: boolean, file = false) =>
-    mark(t, scenePl, new THREE.Vector3(), "planes", essential, ax, file, { row, fx, dx, y });
-  mark2d("Frecuencia × tiempo", 0, 0, 0, yFor(0, 1.08), 0, true);
-  mark2d("Balance × tiempo", 1, 0, 0, yFor(1, 1.08), 0, true);
-  for (let i = 0; i <= 3; i++) mark2d(formatHz(i / 3), 0, 0, -0.03, yFor(0, i / 3), 1, i % 3 === 0);
+  type Side = NonNullable<Mark["at"]>["side"];
+  const mark2d = (t: string, row: number, side: Side, fx: number, y: number, essential: boolean, file = false) =>
+    mark(t, scenePl, new THREE.Vector3(), "planes", essential, { axis: 1, title: 0, end: 0.5 }[side], file, { row, fx, y, side });
+  mark2d("Frecuencia × tiempo", 0, "title", 0, 1, true);
+  mark2d("Balance × tiempo", 1, "title", 0, 1, true);
+  for (let i = 0; i <= 3; i++) mark2d(formatHz(i / 3), 0, "axis", 0, i / 3, i % 3 === 0);
   [["Izquierda", 0.5 / SIDES], ["Centro", 0.5], ["Derecha", 1 - 0.5 / SIDES]].forEach(([t, y]) =>
-    mark2d(t as string, 1, 0, -0.03, yFor(1, y as number), 1, t !== "Centro"));
-  mark2d("Tiempo (s)", 1, 0.5, 0, yFor(1, -0.2), 0.5, false);
+    mark2d(t as string, 1, "axis", 0, y as number, t !== "Centro"));
+  mark2d("Tiempo (s)", 1, "end", 0.5, 0, false);
 
   // ---- Microscopio ----
   const sceneTr = new THREE.Scene();
@@ -219,11 +267,16 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   sceneTr.add(line);
   const dotGeo = geo(new THREE.BufferGeometry());
   dotGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
-  const dots: THREE.Points[] = [];
-  for (const [color, size] of [[NOCHE, 13], [MELOCOTON, 7]] as const) {
-    const p = new THREE.Points(dotGeo, mat(new THREE.PointsMaterial({ color, size, sizeAttenuation: false })));
-    p.frustumCulled = false;
-    dots.push(p);
+  // Punta: cuadrado naranja con borde Noche al escuchar; rombo Lavanda con borde Noche al inspeccionar.
+  const diamond = new THREE.DataTexture(new Uint8Array(16 * 16 * 4).map((_, i) =>
+    Math.abs(((i >> 2) % 16) - 7.5) + Math.abs((i >> 6) - 7.5) <= 8 ? 255 : 0), 16, 16);
+  diamond.needsUpdate = true;
+  fixed.push(diamond);
+  const dots: THREE.Points[] = [], gems: THREE.Points[] = [];
+  for (const [list, color, size, map] of [[dots, NOCHE, 13, null], [dots, MELOCOTON, 7, null], [gems, NOCHE, 19, diamond], [gems, LAVANDA, 11, diamond]] as const) {
+    const p = new THREE.Points(dotGeo, mat(new THREE.PointsMaterial({ color, size, sizeAttenuation: false, map, alphaTest: map ? 0.5 : 0 })));
+    p.frustumCulled = false; p.visible = false;
+    list.push(p);
     sceneTr.add(p);
   }
   mark("Canal izquierdo", sceneTr, new THREE.Vector3(0, 1.15, 0), "trace", true);
@@ -231,11 +284,13 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const delayMark = marks[marks.length - 1];
   mark("−1", sceneTr, new THREE.Vector3(-1.1, 0, 0), "trace", false);
   mark("+1", sceneTr, new THREE.Vector3(1.1, 0, 0), "trace", false);
+  mark("", sceneTr, new THREE.Vector3(), "trace", true);
+  const hint = marks[marks.length - 1]; // aviso del trazo en el origen; vacío cuando hay punta
   let traceEnd = -1, delay = 24, length = BLOCK;
   const lav = new THREE.Color(LAVANDA);
 
   // ---- Filtro y enfoque: uniformes compartidos por las dos pasadas de puntos ----
-  let db = -60, focus = false;
+  let db = -60;
   const U = { uCut: { value: 1 }, uFocus: { value: 0 }, uMin: { value: 0 }, uMax: { value: 0 } };
   let tex2d: Array<{ tex: THREE.DataTexture; arr: Uint8Array; w: number; h: number; key: string }> = [];
   let ctxPts: THREE.Points | null = null;
@@ -244,18 +299,18 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   {
     const outline = (g: THREE.Group, geom: THREE.BufferGeometry, grow: number) => {
       for (const [color, sc] of [[NOCHE, grow], [MELOCOTON, 1]] as const) {
-        const l = new THREE.LineSegments(geom, mat(new THREE.LineBasicMaterial({ color })));
+        const l = new THREE.LineSegments(geom, color === MELOCOTON ? tint(new THREE.LineBasicMaterial({ color })) : mat(new THREE.LineBasicMaterial({ color })));
         l.scale.set(sc, sc, 1); l.renderOrder = 5;
         g.add(l);
       }
     };
     const box = geo(new THREE.BoxGeometry(2, 1, 1).translate(0, 0.5, 0.5));
-    band3.add(new THREE.Mesh(box, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide }))));
+    band3.add(new THREE.Mesh(box, tint(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide }))));
     outline(band3, geo(new THREE.EdgesGeometry(box)), 1.01);
     volData.add(band3);
     const rect = geo(new THREE.PlaneGeometry(1, 1).translate(0.5, 0.5, 0));
     band2.forEach((g, i) => {
-      g.add(new THREE.Mesh(rect, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, depthWrite: false }))));
+      g.add(new THREE.Mesh(rect, tint(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, depthWrite: false }))));
       outline(g, geo(new THREE.EdgesGeometry(rect)), 1.01);
       g.position.set(0, ROW_Y[i], 0.05);
       scenePl.add(g);
@@ -280,35 +335,58 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   activateControls(mode, controls); // solo el modo activo recibe el ratón desde el arranque
   type Spatial = "volume" | "trace";
   const SPATIAL: Spatial[] = ["volume", "trace"];
-  // Radios de la caja envolvente centrada en el origen: volumen 2×1×3, cubo del microscopio 2×2×2.
-  const RADIUS: Record<Spatial, number> = { volume: Math.hypot(1, 0.5, 1.5), trace: Math.sqrt(3) };
-  const home: Record<Spatial, { pos: THREE.Vector3; up: THREE.Vector3 }> = {
-    volume: { pos: new THREE.Vector3(), up: new THREE.Vector3() },
-    trace: { pos: new THREE.Vector3(), up: new THREE.Vector3() },
+  // Semiejes de la caja completa centrada en el origen (silencio incluido): volumen 2×1×3, cubo del microscopio 2×2×2.
+  const HALF: Record<Spatial, THREE.Vector3> = { volume: new THREE.Vector3(1, 0.5, 1.5), trace: new THREE.Vector3(1, 1, 1) };
+  const home: Record<Spatial, { pos: THREE.Vector3; up: THREE.Vector3; shift: THREE.Vector2 }> = {
+    volume: { pos: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0), shift: new THREE.Vector2() },
+    trace: { pos: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0), shift: new THREE.Vector2() },
   };
-  let fitAspect = 1;
   const defaultDir = cameras.volume.position.clone().normalize();
+  /** Pose de referencia para el aspecto actual de la cámara: distancia y desplazamiento de las esquinas proyectadas. */
+  function fit(k: Spatial) {
+    const { distance, shift } = fitBox(HALF[k], defaultDir, cameras[k].aspect);
+    home[k].pos.copy(defaultDir).multiplyScalar(distance);
+    home[k].shift.copy(shift);
+    controls[k].maxDistance = Math.max(20, 2 * distance); // el límite nunca recorta el encuadre inicial
+  }
   /** Encuadra una cámara con la dirección por defecto y la guarda como posición de restablecer. */
   function frame(k: Spatial) {
     const cam = cameras[k];
-    cam.up.set(0, 1, 0);
+    fit(k);
+    cam.up.copy(home[k].up);
     cam.zoom = 1;
-    cam.position.copy(defaultDir).multiplyScalar(fitDistance(RADIUS[k], cam.aspect));
-    cam.updateProjectionMatrix();
-    home[k].pos.copy(cam.position);
-    home[k].up.copy(cam.up);
+    cam.position.copy(home[k].pos);
+    applyShift(cam, home[k].shift);
   }
   SPATIAL.forEach(frame);
   const active = (): Spatial => (mode === "trace" ? "trace" : "volume");
 
+  /**
+   * Filas 2D en px medidos, de arriba abajo: título, zona del rombo y medio rótulo superior, datos, medio rótulo inferior, extremos temporales.
+   * Escala uniforme s (px por unidad): los datos miden qw × 1; textura, franja, marcas y cursor comparten la transformación.
+   */
   function layout() {
-    const ww = (1.5 * w) / (h / 2);
-    qw = ww - 0.45;
+    const G = 4, RPX = 4; // separación y radio interior del rombo (el borde Noche mide 1,5 ×)
+    const m2 = marks.filter((m) => m.at);
+    const lh = Math.max(13, ...m2.map((m) => m.h));
+    const endW = (fx: number) => Math.max(0, ...m2.filter((m) => m.at!.side === "end" && m.at!.fx === fx).map((m) => m.w));
+    const { left, right } = planeMargins(m2.filter((m) => m.at!.side === "axis").map((m) => m.w), [endW(0), endW(1)]);
+    const H = h / 2;
+    const above = Math.max(lh / 2, 0.02 * H + 3 * RPX) + G; // el cursor sobresale 0,02 de los datos
+    const top = G + lh + above, bottom = lh / 2 + G + 1 + lh + G; // +1 px: «0 s» no roza «20 Hz» por redondeo
+    const s = Math.max(1, H - top - bottom);
+    qw = Math.max(1, w - left - right) / s;
     cams.forEach((c, i) => {
-      c.left = -0.32; c.right = ww - 0.32; c.top = ROW_Y[i] + 1.2; c.bottom = ROW_Y[i] - 0.3;
+      c.left = -left / s; c.right = qw + right / s; c.top = ROW_Y[i] + 1 + top / s; c.bottom = ROW_Y[i] - bottom / s;
       c.updateProjectionMatrix();
     });
-    for (const m of marks) if (m.at) m.pos.set(m.at.fx * qw + m.at.dx, m.at.y, 0.3);
+    for (const m of m2) {
+      const a = m.at!;
+      const x = a.side === "axis" ? -8 / s : a.fx * qw; // 8 px entre el rótulo lateral y los datos
+      const y = a.side === "title" ? 1 + (above + lh / 2) / s : a.side === "end" ? -(lh + G + 1) / s : a.y;
+      m.pos.set(x, ROW_Y[a.row] + y, 0.3);
+    }
+    for (const r of rhombs2d) { r.scale.set(RPX / s, RPX / s, 1); r.position.y = 0.52 + (1.5 * RPX) / s; }
     for (const q of quads) q.scale.x = qw;
   }
   const quads: THREE.Mesh[] = [];
@@ -320,37 +398,38 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     const next = w / h;
     for (const k of SPATIAL) {
       const cam = cameras[k];
-      // misma dirección y distancia relativa al encuadre ideal; el zoom no se toca
-      const f = fitDistance(RADIUS[k], next) / fitDistance(RADIUS[k], fitAspect);
-      cam.position.multiplyScalar(f);
-      home[k].pos.multiplyScalar(f);
+      // misma dirección, vertical y distancia relativa al encuadre de referencia; el zoom manual se conserva
+      const ratio = cam.position.length() / home[k].pos.length();
       cam.aspect = next;
-      cam.updateProjectionMatrix();
+      fit(k);
+      cam.position.setLength(ratio * home[k].pos.length());
+      applyShift(cam, home[k].shift);
       controls[k].handleResize();
     }
-    fitAspect = next;
+    measure();
     layout();
   }
   const ro = new ResizeObserver(resize);
   ro.observe(canvas);
   resize();
+  // Una fuente sustituta o tardía cambia anchos: medir de nuevo cuando termine de cargar.
+  const refont = () => { measure(); layout(); };
+  document.fonts?.ready.then(refont);
+  document.fonts?.addEventListener("loadingdone", refont);
 
-  /** Aplica corte y franja: solo uniformes y texturas pequeñas; nunca regenera la FFT ni sube geometrías. */
-  function syncSpectrum(state: State | null) {
-    const frames = data?.info.frames ?? 0;
-    const started = !!state && (state.phase === "playing" || state.frame > 0);
-    const range = focus && started ? focusRange(state?.frame ?? 0, frames) : null;
+  /** Aplica corte y franja (tramas, fin exclusivo): solo uniformes y texturas pequeñas; nunca regenera la FFT ni sube geometrías. */
+  function syncFocus(focus: Span | null, frames: number) {
+    // Índices de bloque inclusivos para el shader y la textura.
+    const range: [number, number] | null = focus && [Math.floor(focus[0] / BLOCK), Math.ceil(focus[1] / BLOCK) - 1];
     U.uCut.value = cutoff(db);
     U.uFocus.value = range ? 1 : 0;
     if (range) { U.uMin.value = range[0]; U.uMax.value = range[1]; }
     if (ctxPts) ctxPts.visible = !!range;
-    const dur = frames / RATE;
-    band3.visible = !!range;
-    band2.forEach((g) => (g.visible = !!range));
-    if (range && frames) {
-      const z0 = (range[0] * BLOCK) / RATE, z1 = Math.min(((range[1] + 1) * BLOCK) / RATE, dur);
-      band3.position.z = z0; band3.scale.z = z1 - z0;
-      const f0 = (range[0] * BLOCK) / frames, f1 = Math.min(1, ((range[1] + 1) * BLOCK) / frames);
+    band3.visible = !!focus;
+    band2.forEach((g) => (g.visible = !!focus));
+    if (focus) {
+      band3.position.z = focus[0] / RATE; band3.scale.z = (focus[1] - focus[0]) / RATE;
+      const f0 = focus[0] / frames, f1 = focus[1] / frames;
       band2.forEach((g) => { g.position.x = f0 * qw; g.scale.x = (f1 - f0) * qw; });
     }
     for (const t of tex2d) {
@@ -362,25 +441,44 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     }
   }
 
+  let tintNow = MELOCOTON;
+  /** Visibilidad y color de los indicadores fijos; con "none" no queda ningún resto temporal. */
+  function show(ind: Indicators) {
+    const on = ind.marker !== "none", sel = ind.marker === "selection";
+    playPlane.visible = on;
+    cursors.forEach((c) => (c.visible = on));
+    rhombs.forEach((r) => (r.visible = sel));
+    const c = sel ? LAVANDA : MELOCOTON;
+    if (c !== tintNow) { tintNow = c; tinted.forEach((m) => m.color.setHex(c)); }
+    dots.forEach((d) => (d.visible = ind.tip && !sel));
+    gems.forEach((d) => (d.visible = ind.tip && sel));
+    line.visible = ind.tip;
+    const t = !data || ind.tip ? "" : on ? "Aún faltan muestras para el trazo" : "Elige un instante o reproduce para ver el trazo";
+    setText(hint, t);
+  }
+  const NONE: Indicators = { marker: "none", tip: false, range: null };
+  show(NONE);
+
   const api = {
-    /** Umbral en dB enteros y enfoque; solo cambia lo que se dibuja, nunca el audio ni la posición. */
-    setSpectrum(nextDb: number, nextFocus: boolean) {
+    /** Umbral en dB enteros; solo cambia lo que se dibuja, nunca el audio ni la posición. El enfoque llega en `draw`. */
+    setLevel(nextDb: number) {
       db = Math.min(0, Math.max(-60, Math.round(nextDb)));
-      focus = nextFocus;
     },
     /** Retardo (muestras) y persistencia (puntos) del microscopio; solo cambia el dibujo. */
     setTrace(nextDelay: 12 | 24 | 48, nextLength: 1200 | 2400 | 4800) {
       delay = nextDelay; length = nextLength; traceEnd = -1;
-      delayMark.el.textContent = `Retardo ${nextDelay / 48} ms`.replace(".", ",");
-      delayMark.len = delayMark.el.textContent.length;
+      setText(delayMark, `Retardo ${nextDelay / 48} ms`.replace(".", ","));
     },
     /** Escena vacía: sin puntos, imágenes 2D, cursor, trazo ni marcas del archivo; conserva renderizador y controles. */
     clear() {
       const r = clearFile({ res: file, objs: fileObjs, marks });
       file = r.res; fileObjs = r.objs; marks = r.marks;
       quads.length = 0; tex2d = []; ctxPts = null; data = null; traceEnd = -1;
+      end = "el final"; setGuide(guideFor(mode));
       trGeo.setDrawRange(0, 0);
       cursors.forEach((c) => (c.position.x = 0));
+      show(NONE);
+      band3.visible = false; band2.forEach((g) => (g.visible = false));
     },
     load(d: DataSet) {
       api.clear();
@@ -396,7 +494,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       const col = new Float32Array(levels.length * 3);
       const info = new Float32Array(levels.length * 2);
       levels.forEach((v, i) => {
-        col[i * 3] = LUT[v].r; col[i * 3 + 1] = LUT[v].g; col[i * 3 + 2] = LUT[v].b;
+        const c = linearLevel(v);
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
         info[i * 2] = v; info[i * 2 + 1] = Math.floor((xyz[i * 3 + 2] * RATE) / BLOCK);
       });
       const g = geo(new THREE.BufferGeometry(), res);
@@ -415,7 +514,9 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       };
       pass(0, 1, true);
       ctxPts = pass(1, CONTEXT, false);
-      const durTxt = `${Math.round(dur * 10) / 10} s`.replace(".", ",");
+      const durTxt = `${(Math.floor(d.info.frames / 48) / 1000).toFixed(3).replace(".", ",")} s`; // 1,050 s, sin redondear a décimas
+      end = durTxt;
+      setGuide(guideFor(mode));
       for (const [t, z] of [["0 s", 0], [durTxt, -ZLEN]] as const)
         mark(t, vol, new THREE.Vector3(-1.05, 0, z), "volume", true, 1, true);
       mark("Tiempo (s)", vol, new THREE.Vector3(-1.05, 0.5, -ZLEN / 2), "volume", false, 1, true);
@@ -436,28 +537,37 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
         q.position.y = ROW_Y[i];
         quads.push(q);
         add(scenePl, q);
-        for (const [t, fx] of [["0 s", 0], [durTxt, 1]] as const) {
-          mark2d(t, i, fx, 0, ROW_Y[i] - 0.08, 0.5, true, true);
-        }
+        for (const [t, fx] of [["0 s", 0], [durTxt, 1]] as const) mark2d(t, i, "end", fx, 0, true, true);
       });
       file = res;
       SPATIAL.forEach(frame); // al cargar archivo se encuadran ambas
+      measure();
       layout();
     },
     view(m: Mode) {
       mode = m;
       activateControls(m, controls);
-      if (guide) guide.textContent = GUIDE[m];
+      setGuide(guideFor(m));
     },
-    draw(state: State | null) {
-      const frames = data?.info.frames ?? 0;
-      const frame = Math.min(Math.max(0, state?.frame ?? 0), frames);
-      const sec = frame / RATE;
-      const dur = Math.max(frames / RATE, 1e-3);
+    /** Dibuja exactamente la presentación compartida; sin ella deja el lienzo entero en Noche. */
+    draw(p: Presentation | null) {
       renderer.setScissorTest(true);
-      syncSpectrum(state);
+      if (!p || !data) {
+        show(NONE);
+        band3.visible = false; band2.forEach((g) => (g.visible = false));
+        marks.forEach((m) => (m.el.hidden = true));
+        setGuide(guideFor(mode));
+        renderer.setViewport(0, 0, w, h);
+        renderer.setScissor(0, 0, w, h);
+        renderer.clear(true, true);
+        return;
+      }
+      const { frame, frames } = p;
+      const ind = indicators(p, delay);
+      show(ind);
+      syncFocus(ind.range, frames);
       if (mode === "planes") {
-        const x = (frames ? frame / frames : 0) * qw; // fracción del ancho real
+        const x = (frame / frames) * qw; // F/N del ancho real
         cursors.forEach((c) => (c.position.x = x));
         cams.forEach((c, i) => {
           const r = i === 0 ? [0, h / 2] : [0, 0];
@@ -472,16 +582,16 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       renderer.setScissor(0, 0, w, h);
       controls[active()].update();
       if (mode === "volume") {
-        playPlane.position.z = -(sec / dur) * ZLEN;
+        playPlane.position.z = -(frame / frames) * ZLEN;
         renderer.render(sceneVol, cameras.volume);
         placeMarks(cameras.volume);
         return;
       }
-      if (data) {
-        const end = state && (state.phase === "playing" || state.frame > 0) ? frame : BLOCK;
-        if (end !== traceEnd) {
-          traceEnd = end;
-          const t = trace(data.left, end, delay, length);
+      {
+        // Solo muestras anteriores a F: con F ≤ 2d el rango queda vacío (sin adelanto en cero).
+        if (frame !== traceEnd) {
+          traceEnd = frame;
+          const t = trace(data.left, frame, delay, length);
           (trPos.array as Float32Array).set(t);
           trPos.needsUpdate = true;
           trGeo.setDrawRange(0, t.length / 3);
@@ -494,8 +604,6 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
           dot.needsUpdate = true;
         }
       }
-      const started = !!state && (state.phase === "playing" || state.frame > 0);
-      dots.forEach((d) => (d.visible = started)); // sin punto en la vista previa inicial
       renderer.render(sceneTr, cameras.trace);
       placeMarks(cameras.trace);
     },
@@ -507,7 +615,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       cameras[k].position.copy(home[k].pos);
       cameras[k].up.copy(home[k].up);
       cameras[k].zoom = 1;
-      cameras[k].updateProjectionMatrix();
+      applyShift(cameras[k], home[k].shift);
       controls[k].update();
     },
     /** Teclas de cámara: flechas rotan, +/− acercan. Devuelve true si la tecla se consumió. */
@@ -533,9 +641,10 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     },
     dispose() {
       ro.disconnect();
+      document.fonts?.removeEventListener("loadingdone", refont);
       SPATIAL.forEach((k) => controls[k].dispose());
       marks.forEach((m) => m.el.remove());
-      guide?.remove();
+      if (ownGuide) guide?.remove();
       file = replaceResources(file, []);
       replaceResources(fixed, []);
       renderer.dispose();

@@ -40,6 +40,12 @@ describe("geometry", () => {
       expect(v.length).toBe(3 * n);
       expect([...v.slice(-3)]).toEqual([0.25, -0.5, 0.125]);
       expect(trace(a, 2 * d, d, n).length).toBe(0);
+      expect(trace(a, 0, d, n).length).toBe(0);
+      const b = new Int16Array(5100);
+      b[0] = 4096;
+      b[d] = -16384;
+      b[2 * d] = 8192;
+      expect([...trace(b, 2 * d + 1, d, n)]).toEqual([0.25, -0.5, 0.125]); // primera terna
       expect(trace(new Int16Array(5100), 5000, d, n).every((x) => x === 0)).toBe(true);
     }
   });

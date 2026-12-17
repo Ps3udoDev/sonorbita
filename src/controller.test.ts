@@ -24,7 +24,8 @@ describe("controller", () => {
     const a = fakeApi();
     const delayed = Promise.withResolvers<State>();
     a.status = () => delayed.promise;
-    const c = createController(a, () => {});
+    const onPoll = vi.fn();
+    const c = createController(a, () => {}, onPoll);
     await c.open();
     await c.play();
     const old = c.state!;
@@ -35,6 +36,19 @@ describe("controller", () => {
     await pending;
     expect(c.state?.run).toBe(2);
     expect(c.state?.frame).toBe(0);
+    expect(onPoll).not.toHaveBeenCalled();
+  });
+
+  it("avisa de un sondeo aceptado con sus tiempos", async () => {
+    const onPoll = vi.fn();
+    const c = createController(fakeApi(), () => {}, onPoll);
+    await c.open();
+    await c.play();
+    await c.poll(100);
+    expect(onPoll).toHaveBeenCalledTimes(1);
+    const [s, asked, received] = onPoll.mock.calls[0];
+    expect(s).toBe(c.state);
+    expect(received).toBeGreaterThanOrEqual(asked);
   });
 
   it("limita_consultas", async () => {
@@ -56,6 +70,10 @@ describe("controller", () => {
     expect(c.data).toBeNull();
     expect(c.error).not.toBeNull();
     expect(c.busy).toBe(false);
+    expect(c.lost).toBe(true);
+    a.open_audio = async () => null;
+    await c.open();
+    expect(c.lost).toBe(false); // cancelar no ofrece «Volver a abrir»
   });
 
   it("conserva datos si el archivo no es válido o se cancela", async () => {
@@ -66,24 +84,142 @@ describe("controller", () => {
     await c.open();
     expect(c.data).not.toBeNull();
     expect(c.error).toBe("Este archivo es mono.");
+    expect(c.lost).toBe(false);
     a.open_audio = async () => null;
     await c.open();
     expect(c.data).not.toBeNull();
   });
 
-  it("descarta play tardío si open termina antes", async () => {
+  it("una orden pendiente bloquea apertura, otra orden e inspección", async () => {
+    const a = fakeApi();
+    const open = vi.spyOn(a, "open_audio");
+    const c = createController(a, () => {});
+    await c.open();
+    c.inspect(1, c.revision, 24000);
+    const late = Promise.withResolvers<State>();
+    const play = vi.spyOn(a, "play").mockImplementationOnce(() => late.promise);
+    const p = c.play();
+    expect(c.pending).toBe("play");
+    expect(c.canInspect()).toBe(false);
+    await c.open();
+    await c.play();
+    c.inspect(1, c.revision, 100);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(c.selection).toEqual({ id: 1, frame: 24000 });
+    late.resolve({ id: 1, run: 1, frame: 0, estimated: false, phase: "playing", underruns: 0, message: null });
+    await p;
+    expect(c.pending).toBeNull();
+    expect(c.state?.run).toBe(1);
+    expect(c.selection).toBeNull();
+
+    const old = Promise.withResolvers<State>();
+    a.status = () => old.promise;
+    const polled = c.poll(100);
+    const held = Promise.withResolvers<State>();
+    const stop = vi.spyOn(a, "stop").mockImplementationOnce(() => held.promise);
+    const s = c.stop();
+    expect(c.pending).toBe("stop");
+    await c.open();
+    await c.play();
+    await c.stop();
+    c.inspect(1, c.revision, 100);
+    expect([open.mock.calls.length, play.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1, 1]);
+    expect(c.selection).toBeNull();
+    held.resolve({ id: 1, run: 1, frame: 300, estimated: false, phase: "stopped", underruns: 0, message: null });
+    await s;
+    expect(c.pending).toBeNull();
+    c.inspect(1, c.revision, 1000);
+    old.resolve({ id: 1, run: 1, frame: 40000, estimated: false, phase: "playing", underruns: 0, message: null });
+    await polled;
+    expect(c.state?.phase).toBe("stopped");
+    expect(c.selection).toEqual({ id: 1, frame: 1000 });
+    expect(c.presentation(false)?.frame).toBe(1000);
+  });
+
+  it("un fallo de salida no descarta la selección", async () => {
+    const a = fakeApi();
+    const play = vi.spyOn(a, "play");
+    const poll = vi.spyOn(a, "status");
+    const c = createController(a, () => {});
+    await c.open();
+    const rev = c.revision;
+    c.inspect(1, rev, 24000);
+    expect([play.mock.calls.length, poll.mock.calls.length]).toEqual([0, 0]);
+    play.mockRejectedValueOnce({ code: "no_output", message: "Sin salida." });
+    poll.mockResolvedValueOnce({ id: 1, run: 0, frame: 0, estimated: false, phase: "error", underruns: 0, message: "Sin salida." });
+    await c.play();
+    expect(c.presentation(false)?.frame).toBe(24000);
+    await c.play();
+    expect(c.selection).toBeNull();
+    await c.stop();
+    c.inspect(1, rev, 30000);
+    expect(c.presentation(false)?.frame).toBe(200);
+  });
+
+  it("inspección sin dispositivo: limita, redondea y rechaza valores inválidos", async () => {
+    const a = fakeApi();
+    a.open_audio = async () => ({ id: 1, name: "a.wav", frames: 48000, trimmed: false, available: false, source: SRC });
+    const c = createController(a, () => {});
+    expect(c.canInspect()).toBe(false);
+    await c.open();
+    expect(c.canInspect()).toBe(true);
+    const r = c.revision;
+    c.inspect(1, r, 0);
+    expect(c.selection).toEqual({ id: 1, frame: 0 });
+    c.inspect(1, r, 99999);
+    expect(c.selection?.frame).toBe(48000);
+    c.inspect(1, r, -5);
+    expect(c.selection?.frame).toBe(0);
+    c.inspect(1, r, 10.6);
+    expect(c.selection?.frame).toBe(11);
+    c.inspect(1, r, NaN);
+    c.inspect(1, r, Infinity);
+    c.inspect(2, r, 500);
+    c.inspect(1, r + 1, 500);
+    expect(c.selection?.frame).toBe(11);
+    expect(c.state).toBeNull(); // la inspección no escribe State.frame
+  });
+
+  it("transferencia corta o rechazada por separado: sin presentación y recuperación al reabrir", async () => {
+    for (const broken of ["shortVolume", "rejectedLeft"] as const) {
+      const a = fakeApi();
+      const c = createController(a, () => {});
+      await c.open();
+      c.inspect(1, c.revision, 500);
+      if (broken === "shortVolume") a.get_volume = async () => new ArrayBuffer(10);
+      else a.get_left = async () => { throw { message: "Fallo de lectura." }; };
+      await c.open();
+      expect(c.data).toBeNull();
+      expect(c.presentation(true)).toBeNull();
+      expect(c.canInspect()).toBe(false);
+      a.get_volume = async () => new ArrayBuffer(16320);
+      a.get_left = async () => new ArrayBuffer(96000);
+      await c.open();
+      expect(c.presentation(true)?.frame).toBe(0);
+      expect(c.canInspect()).toBe(true);
+    }
+  });
+
+  it("cancelar conserva la selección; otro archivo la borra; un error en marcha conserva la trama", async () => {
     const a = fakeApi();
     const c = createController(a, () => {});
     await c.open();
-    const late = Promise.withResolvers<State>();
-    a.play = () => late.promise;
-    const p = c.play();
-    a.open_audio = async () => ({ id: 2, name: "b.wav", frames: 48000, trimmed: false, available: true, source: SRC });
+    c.inspect(1, c.revision, 700);
+    a.open_audio = async () => null;
     await c.open();
-    late.resolve({ id: 1, run: 1, frame: 5, estimated: false, phase: "playing", underruns: 0, message: null });
-    await p;
+    expect(c.selection).toEqual({ id: 1, frame: 700 });
+    a.open_audio = async () => ({ id: 2, name: "b.wav", frames: 48000, trimmed: false, available: true, source: SRC });
+    a.play = async (id) => ({ id, run: 1, frame: 0, estimated: false, phase: "playing", underruns: 0, message: null });
+    a.status = async (id, run) => ({ id, run, frame: 100, estimated: false, phase: "playing", underruns: 0, message: null });
+    await c.open();
+    expect(c.selection).toBeNull();
     expect(c.data?.info.id).toBe(2);
-    expect(c.state).toBeNull();
+    await c.play();
+    await c.poll(100);
+    a.status = async () => { throw { message: "Sin salida." }; };
+    await c.poll(500);
+    expect(c.presentation(false)).toMatchObject({ kind: "error", frame: 100 });
   });
 
   it("un status rechazado deja la fase en error y detiene las consultas", async () => {
