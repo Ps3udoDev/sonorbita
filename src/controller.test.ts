@@ -70,6 +70,10 @@ describe("controller", () => {
     expect(c.data).toBeNull();
     expect(c.error).not.toBeNull();
     expect(c.busy).toBe(false);
+    expect(c.lost).toBe(true);
+    a.open_audio = async () => null;
+    await c.open();
+    expect(c.lost).toBe(false); // cancelar no ofrece «Volver a abrir»
   });
 
   it("conserva datos si el archivo no es válido o se cancela", async () => {
@@ -80,6 +84,7 @@ describe("controller", () => {
     await c.open();
     expect(c.data).not.toBeNull();
     expect(c.error).toBe("Este archivo es mono.");
+    expect(c.lost).toBe(false);
     a.open_audio = async () => null;
     await c.open();
     expect(c.data).not.toBeNull();

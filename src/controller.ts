@@ -33,6 +33,7 @@ export function createController(api: Api, changed: () => void, onPoll?: (s: Sta
     state: null as State | null,
     busy: false,
     error: null as string | null,
+    lost: false, // la última apertura instaló una sesión y falló su transferencia: ofrecer «Volver a abrir»
     selection: null as Selection | null,
     pending: null as "play" | "stop" | null,
     revision: 0, // bumped on open/install/play/stop: a gesture started before is stale
@@ -56,10 +57,13 @@ export function createController(api: Api, changed: () => void, onPoll?: (s: Sta
       c.busy = true;
       c.revision++;
       c.error = null;
+      c.lost = false;
       changed();
+      let installed = false;
       try {
         const info = await api.open_audio();
         if (!info) return; // cancelled: keep what was there
+        installed = true;
         epoch++;
         c.revision++;
         // The new session is already installed natively: never keep showing the old one.
@@ -81,6 +85,7 @@ export function createController(api: Api, changed: () => void, onPoll?: (s: Sta
         c.data = { info, volume: new Uint8Array(v), left: new Int16Array(l) };
       } catch (e) {
         c.error = text(e);
+        c.lost = installed;
       } finally {
         c.busy = false;
         changed();
@@ -95,6 +100,7 @@ export function createController(api: Api, changed: () => void, onPoll?: (s: Sta
       c.pending = "play";
       c.revision++;
       c.error = null;
+      changed(); // la interfaz bloquea los botones mientras la orden está en curso
       try {
         const s = await api.play(id);
         if (mine !== epoch) return; // another open/play/stop superseded this call
@@ -122,6 +128,7 @@ export function createController(api: Api, changed: () => void, onPoll?: (s: Sta
       const mine = ++epoch;
       c.pending = "stop";
       c.revision++;
+      changed();
       try {
         const s = await api.stop(c.data.info.id, c.state.run);
         if (mine !== epoch) return;

@@ -77,14 +77,15 @@ const abrir = $<HTMLButtonElement>("abrir");
 const tocar = $<HTMLButtonElement>("tocar");
 const parar = $<HTMLButtonElement>("parar");
 function render() {
-  const { data, state, busy, error } = controller;
+  const { data, state, busy, error, pending } = controller;
   const playing = state?.phase === "playing";
   const failed = outputFailed(data, state);
-  abrir.disabled = busy || playing;
-  tocar.disabled = busy || !data;
+  abrir.disabled = busy || playing || !!pending;
+  abrir.textContent = controller.lost ? "Volver a abrir" : "Abrir audio";
+  tocar.disabled = busy || !data || !!pending;
   tocar.textContent = failed ? "Reintentar salida" : "Reproducir desde el inicio";
   tocar.classList.toggle("primario", !!data && !playing);
-  parar.disabled = !playing;
+  parar.disabled = !playing || !!pending;
   $("nombre").textContent = $("nombre").title = data ? data.info.name : "";
   $("aviso").title = $("aviso").textContent = data
     ? [

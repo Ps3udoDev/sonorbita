@@ -122,16 +122,18 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
   const setText = (m: Mark, t: string) => { if (m.el.textContent !== t) { m.el.textContent = t; measure([m]); } };
   const ownGuide = !guide && !!overlay; // sin fila propia, la guía vive en la capa de marcas
   if (ownGuide) guide = overlay!.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
-  const GUIDE: Record<Mode, string> = {
-    volume: "El tiempo va del origen (0 s) al extremo marcado como final · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
+  let end = "el final"; // duración del archivo cargado, para la guía
+  // Texto fijo por modo y archivo: extremos y orientación siempre presentes, nunca cambia al girar (no redimensiona el lienzo).
+  const guideFor = (m: Mode) => ({
+    volume: `Tiempo de 0 s (origen) a ${end} (final) · Frecuencia de ${formatHz(0)} (abajo) a ${formatHz(1)} (arriba) · Izquierda y Derecha son los canales del audio, no de la pantalla`,
     trace: "Canal izquierdo: x = L[n], y = L[n−d], z = L[n−2d], con el retardo d y la persistencia elegidos. El origen es el silencio; el tiempo avanza a lo largo del trazo hasta la punta naranja",
     planes: "Arriba: eje Frecuencia (graves abajo, agudos arriba). Abajo: eje Balance (Izquierda/Derecha). El tiempo avanza hacia la derecha",
-  };
+  })[m];
   const setGuide = (t: string) => { if (guide && guide.textContent !== t) guide.textContent = t; };
-  setGuide(GUIDE.volume);
-  /** Esenciales primero; cada marca prueba su sitio y alrededores. Sin espacio, los esenciales pasan a la guía y las intermedias se retiran. */
+  setGuide(guideFor("volume"));
+  /** Esenciales primero; cada marca prueba su sitio y alrededores. Sin espacio se ocultan: la guía ya nombra extremos y orientación. */
   function placeMarks(camV: THREE.PerspectiveCamera) {
-    const used: Rect[] = [], missing: string[] = [];
+    const used: Rect[] = [];
     const v = new THREE.Vector3();
     for (const essential of [true, false])
       for (const m of marks) {
@@ -152,11 +154,9 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
               tie(m, r.x === c.x && r.y === c.y ? null : [sx - r.x, sy - r.y], r);
             }
           }
-          if (!r && essential && m.el.textContent) missing.push(m.el.textContent);
         }
         m.el.hidden = !r;
       }
-    setGuide(GUIDE[mode] + (missing.length ? ` · Fuera de la escena: ${missing.join(", ")}` : ""));
   }
   /** Línea de referencia de una marca desplazada hacia su anclaje (coordenadas relativas a la caja). */
   function tie(m: Mark, anchor: [number, number] | null, r: Rect) {
@@ -373,7 +373,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
     const { left, right } = planeMargins(m2.filter((m) => m.at!.side === "axis").map((m) => m.w), [endW(0), endW(1)]);
     const H = h / 2;
     const above = Math.max(lh / 2, 0.02 * H + 3 * RPX) + G; // el cursor sobresale 0,02 de los datos
-    const top = G + lh + above, bottom = lh / 2 + G + lh + G;
+    const top = G + lh + above, bottom = lh / 2 + G + 1 + lh + G; // +1 px: «0 s» no roza «20 Hz» por redondeo
     const s = Math.max(1, H - top - bottom);
     qw = Math.max(1, w - left - right) / s;
     cams.forEach((c, i) => {
@@ -383,7 +383,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
     for (const m of m2) {
       const a = m.at!;
       const x = a.side === "axis" ? -8 / s : a.fx * qw; // 8 px entre el rótulo lateral y los datos
-      const y = a.side === "title" ? 1 + (above + lh / 2) / s : a.side === "end" ? -(lh + G) / s : a.y;
+      const y = a.side === "title" ? 1 + (above + lh / 2) / s : a.side === "end" ? -(lh + G + 1) / s : a.y;
       m.pos.set(x, ROW_Y[a.row] + y, 0.3);
     }
     for (const r of rhombs2d) { r.scale.set(RPX / s, RPX / s, 1); r.position.y = 0.52 + (1.5 * RPX) / s; }
@@ -474,6 +474,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
       const r = clearFile({ res: file, objs: fileObjs, marks });
       file = r.res; fileObjs = r.objs; marks = r.marks;
       quads.length = 0; tex2d = []; ctxPts = null; data = null; traceEnd = -1;
+      end = "el final"; setGuide(guideFor(mode));
       trGeo.setDrawRange(0, 0);
       cursors.forEach((c) => (c.position.x = 0));
       show(NONE);
@@ -514,6 +515,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
       pass(0, 1, true);
       ctxPts = pass(1, CONTEXT, false);
       const durTxt = `${(Math.floor(d.info.frames / 48) / 1000).toFixed(3).replace(".", ",")} s`; // 1,050 s, sin redondear a décimas
+      end = durTxt;
+      setGuide(guideFor(mode));
       for (const [t, z] of [["0 s", 0], [durTxt, -ZLEN]] as const)
         mark(t, vol, new THREE.Vector3(-1.05, 0, z), "volume", true, 1, true);
       mark("Tiempo (s)", vol, new THREE.Vector3(-1.05, 0.5, -ZLEN / 2), "volume", false, 1, true);
@@ -544,7 +547,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
     view(m: Mode) {
       mode = m;
       activateControls(m, controls);
-      setGuide(GUIDE[m]);
+      setGuide(guideFor(m));
     },
     /** Dibuja exactamente la presentación compartida; sin ella deja el lienzo entero en Noche. */
     draw(p: Presentation | null) {
@@ -553,7 +556,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
         show(NONE);
         band3.visible = false; band2.forEach((g) => (g.visible = false));
         marks.forEach((m) => (m.el.hidden = true));
-        setGuide(GUIDE[mode]);
+        setGuide(guideFor(mode));
         renderer.setViewport(0, 0, w, h);
         renderer.setScissor(0, 0, w, h);
         renderer.clear(true, true);

@@ -88,9 +88,9 @@ button[aria-pressed="true"] { background: rgb(173 165 255 / 0.28); }
 .marca { position: absolute; left: 0; top: 0; font: 500 13px/1 "IBM Plex Mono", Consolas, monospace; color: var(--texto); white-space: nowrap; text-shadow: 0 0 3px var(--fondo), 0 0 3px var(--fondo); }
 /* Línea de referencia de una marca desplazada hacia su anclaje (src/scene.ts: tie). */
 .marca .enlace { position: absolute; left: 0; top: 0; height: 1px; background: var(--texto); transform-origin: 0 50%; }
-.guia { margin: 0.25rem 0; min-height: 2.6em; /* dos líneas: cambiar de modo no redimensiona el lienzo */ font-size: 13px; color: var(--texto); }
+.guia { margin: 0.25rem 0; height: 3.9em; overflow-y: auto; /* alto fijo: ningún texto de la guía redimensiona el lienzo */ font-size: 13px; color: var(--texto); }
 /* Sin fila propia (sin parámetro guide), la guía se superpone en la capa de marcas. */
-#marcas .guia { min-height: 0; position: absolute; left: 0.5rem; bottom: 0.5rem; right: 0.5rem; margin: 0; text-shadow: 0 0 3px var(--fondo), 0 0 3px var(--fondo); }
+#marcas .guia { height: auto; position: absolute; left: 0.5rem; bottom: 0.5rem; right: 0.5rem; margin: 0; text-shadow: 0 0 3px var(--fondo), 0 0 3px var(--fondo); }
 
 .espectro { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0 0 0.5rem; }
 .espectro select { font: inherit; }
