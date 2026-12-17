@@ -18,6 +18,7 @@ hound = "3.5"
 rustfft = "6"
 cpal = "0.18.2"
 tauri-plugin-dialog = "2"
+rubato = { version = "=0.16.2", default-features = false, features = ["fft_resampler"] }
 
 [profile.release]
 codegen-units = 1
