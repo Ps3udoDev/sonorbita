@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest'
-import { summarize } from './metrics'
+import { createIntervals, summarize } from './metrics'
 
 describe('summarize', () => {
   const offsets = [...Array(28).fill(0), -50, 90]
@@ -21,5 +21,19 @@ describe('summarize', () => {
   it('ordena antes de elegir el 29.º', () => {
     const shuffled = [90, ...Array(28).fill(0), -50]
     expect(summarize([1, 2, 3, 4, 5], intervals, shuffled).p95Ms).toBe(50)
+  })
+})
+
+describe("createIntervals", () => {
+  it("deja fuera el reposo y separa pasadas", () => {
+    const m = createIntervals()
+    m.frame(0)
+    m.start()
+    for (const t of [100, 116, 150]) m.frame(t)
+    expect(m.stop()).toEqual([16, 34])
+    m.frame(900)
+    m.start()
+    m.frame(950)
+    expect(m.stop()).toEqual([])
   })
 })

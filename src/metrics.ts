@@ -14,31 +14,60 @@ export function summarize(loadMs: number[], intervalsMs: number[], offsetsMs: nu
   }
 }
 
-/** Panel local (solo VITE_METRICS=1): intervalos entre cuadros y contadores; no escribe ni envía nada. */
-export function createPanel() {
-  const el = document.createElement('pre')
-  el.id = 'metricas'
-  el.style.cssText = 'position:fixed;right:8px;bottom:8px;margin:0;padding:8px;background:#15152dd9;color:#f6f7fc;font:12px/16px "IBM Plex Mono",Consolas,monospace;z-index:9;pointer-events:none'
-  document.body.append(el)
-  const iv: number[] = []
-  let last = 0
+/** Registra intervalos solo entre start() y stop(); el reposo y las pasadas anteriores no cuentan. */
+export function createIntervals() {
+  let iv: number[] | null = null
+  let last: number | null = null
   return {
-    frame(now: number) {
-      if (last) iv.push(now - last)
-      last = now
-      if (iv.length > 3600) iv.shift()
+    start() {
+      iv = []
+      last = null // el primer cuadro tras start() solo fija la referencia
     },
+    frame(ms: number) {
+      if (iv && last !== null) iv.push(ms - last)
+      last = ms
+    },
+    stop(): number[] {
+      const out = iv ?? []
+      iv = null
+      return out
+    },
+    /** Copia de lo registrado hasta ahora (sin cerrar la pasada). */
+    peek: (): number[] => (iv ? [...iv] : []),
+  }
+}
+
+/** Panel local (solo VITE_METRICS=1): intervalos por pasada y contadores; plegable, en el flujo; no escribe ni envía nada. */
+export function createPanel() {
+  const box = document.createElement("details")
+  box.id = "metricas"
+  box.innerHTML = `<summary>Mediciones</summary><div class="metricas-botones"><button type="button" data-m="start">Iniciar pasada</button><button type="button" data-m="stop">Terminar pasada</button></div><pre></pre>`
+  document.body.append(box)
+  const pre = box.querySelector("pre") as HTMLPreElement
+  const rec = createIntervals()
+  let recording = false
+  let pass: number[] = []
+  let shown = 0
+  box.querySelector("[data-m=start]")!.addEventListener("click", () => ((recording = true), rec.start()))
+  box.querySelector("[data-m=stop]")!.addEventListener("click", () => ((pass = rec.stop()), (recording = false)))
+  return {
+    frame: (now: number) => rec.frame(now),
     show(extra: Record<string, string | number>) {
+      const now = performance.now()
+      if (now - shown < 250) return // como mucho 4 actualizaciones por segundo
+      shown = now
+      if (!box.open) return
+      const iv = recording ? rec.peek() : pass
       const ok = iv.filter((i) => i <= 33.4).length
       const s = [...iv].sort((a, b) => a - b)
       const rows: Record<string, string | number> = {
-        'intervalos': iv.length,
-        '≤ 33,4 ms': iv.length ? `${((100 * ok) / iv.length).toFixed(1)} %` : '–',
-        'p95 intervalo': s.length ? `${s[Math.floor(s.length * 0.95)].toFixed(1)} ms` : '–',
+        pasada: recording ? "grabando" : iv.length ? "terminada" : "sin datos",
+        intervalos: iv.length,
+        "≤ 33,4 ms": iv.length ? `${((100 * ok) / iv.length).toFixed(1)} %` : "–",
+        "p95 intervalo": s.length ? `${s[Math.floor(s.length * 0.95)].toFixed(1)} ms` : "–",
         ...extra,
       }
-      el.textContent = Object.entries(rows).map(([k, v]) => `${k}: ${v}`).join('\n')
+      pre.textContent = Object.entries(rows).map(([k, v]) => `${k}: ${v}`).join("\n")
     },
-    reset: () => ((iv.length = 0), (last = 0)),
   }
 }
