@@ -1,7 +1,5 @@
-use std::fmt;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
 use std::sync::Arc;
 
 use crate::convert::{ConvertError, Converter};
@@ -18,65 +16,6 @@ pub struct Clip {
     pub pcm: Arc<[i16]>,
     pub frames: usize,
     pub trimmed: bool,
-}
-
-#[derive(Debug)]
-pub enum WavError {
-    NotLocal,
-    TooLarge,
-    Malformed,
-    Format,
-    TooShort,
-    Io(std::io::Error),
-}
-
-impl fmt::Display for WavError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotLocal => write!(
-                f,
-                "Este archivo no es un archivo local normal. Copia el WAV a una carpeta de este equipo y ábrelo de nuevo."
-            ),
-            Self::TooLarge => write!(
-                f,
-                "Este archivo pesa más de 128 MiB. Abre un WAV estéreo de 16 bits a 44,1 o 48 kHz de hasta 128 MiB."
-            ),
-            Self::Malformed => write!(
-                f,
-                "Este archivo WAV está incompleto o dañado. Expórtalo de nuevo como WAV estéreo de 16 bits a 44,1 o 48 kHz."
-            ),
-            Self::Format => write!(
-                f,
-                "Este archivo no es un WAV PCM estéreo de 16 bits a 44,1 o 48 kHz (por ejemplo, es mono, de 32 kHz o de coma flotante). Expórtalo con ese formato."
-            ),
-            Self::TooShort => write!(
-                f,
-                "Este archivo dura menos de 1 s. Abre un WAV estéreo de 16 bits a 44,1 o 48 kHz de al menos 1 s."
-            ),
-            Self::Io(e) => write!(
-                f,
-                "No se pudo leer el archivo ({e}). Comprueba que existe y que puedes abrirlo."
-            ),
-        }
-    }
-}
-
-impl std::error::Error for WavError {}
-
-impl From<ImportError> for WavError {
-    fn from(e: ImportError) -> Self {
-        match e {
-            ImportError::NotLocal => Self::NotLocal,
-            ImportError::Io(e) => Self::Io(e),
-            ImportError::TooLarge => Self::TooLarge,
-            ImportError::Mismatch | ImportError::Format { .. } => Self::Format,
-            ImportError::Convert(ConvertError::TooShort) => Self::TooShort,
-            ImportError::Metadata
-            | ImportError::Unknown
-            | ImportError::Decode
-            | ImportError::Convert(_) => Self::Malformed,
-        }
-    }
 }
 
 fn hound_err(e: hound::Error) -> ImportError {
@@ -188,11 +127,4 @@ pub(crate) fn decode(mut file: File, file_len: u64) -> Result<Preview, ImportErr
             gapless: None,
         },
     })
-}
-
-/// Adaptador de fase 0 para los comandos existentes: solo devuelve el clip.
-pub fn read_preview(path: &Path) -> Result<Clip, WavError> {
-    crate::import::read_audio(path)
-        .map(|p| p.clip)
-        .map_err(WavError::from)
 }

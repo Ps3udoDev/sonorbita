@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::import::{ImportError, Preview, SourceInfo};
 use crate::player::{AudioError, Player};
-use crate::wav::{Clip, WavError};
+use crate::wav::Clip;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct AppError {
@@ -15,30 +15,6 @@ impl AppError {
         Self {
             code: code.into(),
             message: message.into(),
-        }
-    }
-}
-
-impl From<WavError> for AppError {
-    fn from(e: WavError) -> Self {
-        let code = match e {
-            WavError::NotLocal => "not_local",
-            WavError::TooLarge => "too_large",
-            WavError::Malformed => "malformed",
-            WavError::Format => "format",
-            WavError::TooShort => "too_short",
-            WavError::Io(_) => "io",
-        };
-        // El mensaje de Io puede nombrar la ruta del sistema operativo; se omite el detalle.
-        let message = match e {
-            WavError::Io(_) => {
-                "No se pudo leer el archivo. Comprueba que existe y que puedes abrirlo.".to_string()
-            }
-            _ => e.to_string(),
-        };
-        Self {
-            code: code.into(),
-            message,
         }
     }
 }
