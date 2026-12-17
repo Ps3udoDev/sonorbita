@@ -1,7 +1,8 @@
 use serde::Serialize;
 
+use crate::import::{ImportError, Preview, SourceInfo};
 use crate::player::{AudioError, Player};
-use crate::wav::{Clip, WavError};
+use crate::wav::Clip;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct AppError {
@@ -14,30 +15,6 @@ impl AppError {
         Self {
             code: code.into(),
             message: message.into(),
-        }
-    }
-}
-
-impl From<WavError> for AppError {
-    fn from(e: WavError) -> Self {
-        let code = match e {
-            WavError::NotLocal => "not_local",
-            WavError::TooLarge => "too_large",
-            WavError::Malformed => "malformed",
-            WavError::Format => "format",
-            WavError::TooShort => "too_short",
-            WavError::Io(_) => "io",
-        };
-        // El mensaje de Io puede nombrar la ruta del sistema operativo; se omite el detalle.
-        let message = match e {
-            WavError::Io(_) => {
-                "No se pudo leer el archivo. Comprueba que existe y que puedes abrirlo.".to_string()
-            }
-            _ => e.to_string(),
-        };
-        Self {
-            code: code.into(),
-            message,
         }
     }
 }
@@ -64,6 +41,7 @@ pub struct Info {
     pub frames: usize,
     pub trimmed: bool,
     pub available: bool,
+    pub source: SourceInfo,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -123,7 +101,14 @@ impl Session {
         self.preparing = false;
     }
 
-    pub fn install(&mut self, name: String, clip: Clip, volume: Vec<u8>, available: bool) -> Info {
+    pub fn install(
+        &mut self,
+        name: String,
+        preview: Preview,
+        volume: Vec<u8>,
+        available: bool,
+    ) -> Info {
+        let Preview { clip, source } = preview;
         self.next_id += 1;
         let info = Info {
             id: self.next_id,
@@ -131,6 +116,7 @@ impl Session {
             frames: clip.frames,
             trimmed: clip.trimmed,
             available,
+            source,
         };
         self.player = None;
         self.run = 0;
@@ -279,5 +265,49 @@ impl Session {
             self.last = Some(self.state(phase, b.frame, b.estimated, b.underruns, message));
         }
         Ok(self.current())
+    }
+}
+
+impl From<ImportError> for AppError {
+    fn from(e: ImportError) -> Self {
+        let code = match &e {
+            ImportError::NotLocal => "not_local",
+            ImportError::Io(_) => "io",
+            ImportError::TooLarge => "too_large",
+            ImportError::Mismatch => "mismatch",
+            ImportError::Metadata => "metadata",
+            ImportError::Format { .. } => "format",
+            ImportError::Unknown => "unknown_format",
+            ImportError::Decode => "decode",
+            ImportError::Convert(crate::convert::ConvertError::TooShort) => "too_short",
+            ImportError::Convert(_) => "convert",
+        };
+        // Display nunca incluye la ruta del sistema operativo.
+        Self::new(code, &e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_de_es_no_expone_la_ruta() {
+        let io = std::io::Error::other(r"C:\Users\secreto\a.wav");
+        let e = AppError::from(ImportError::Io(io));
+        assert_eq!(e.code, "io");
+        assert!(!e.message.contains("secreto"));
+    }
+
+    #[test]
+    fn mono_informa_tasa_y_canales() {
+        let e = AppError::from(ImportError::Format {
+            channels: 1,
+            rate: 44_100,
+            bits: 16,
+            float: false,
+        });
+        assert_eq!(e.code, "format");
+        assert!(e.message.contains("mono") && e.message.contains("44,1 kHz"));
     }
 }

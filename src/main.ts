@@ -2,9 +2,12 @@ import "./style.css";
 import firma from "../docs/brand/sonorbita-inverso.svg?url";
 import simbolo from "../docs/brand/simbolo-inverso.svg?url";
 import { api } from "./api";
-import { createController, outputFailed } from "./controller";
+import { createController, describeSource, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
+import { createSpectrum } from "./spectrum";
+import { createTraceSettings, traceLegend, type Delay, type Length } from "./traceSettings";
+import { cutoff } from "./viewSettings";
 
 document.body.innerHTML = `
   <main>
@@ -13,7 +16,7 @@ document.body.innerHTML = `
       <img class="simbolo" src="${simbolo}" alt="Sonórbita" width="32" height="32" />
     </header>
     <section class="controles">
-      <button type="button" id="abrir" class="primario">Abrir WAV</button>
+      <button type="button" id="abrir" class="primario">Abrir audio</button>
       <button type="button" id="tocar" disabled>Reproducir</button>
       <button type="button" id="parar" disabled>Detener</button>
     </section>
@@ -23,7 +26,23 @@ document.body.innerHTML = `
       <button type="button" data-vista="trace" aria-pressed="false">Microscopio</button>
       <button type="button" id="reset">Restablecer</button>
     </section>
-    <canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas>
+    <section class="espectro" id="espectro" aria-label="Filtro de energía">
+      <label for="nivel">Nivel mínimo</label>
+      <input type="range" id="nivel" min="-60" max="0" step="1" value="-60" list="marca-nivel" />
+      <datalist id="marca-nivel"><option value="-45" label="−45"></option></datalist>
+      <output id="nivel-valor" class="dato" for="nivel">−60 dB</output>
+      <button type="button" id="todo">Ver todo</button>
+      <button type="button" id="enfoque" aria-pressed="false">Enfocar instante</button>
+      <span id="sin-puntos" class="aviso-nivel" role="status" hidden>Sin puntos a este nivel</span>
+    </section>
+    <section class="espectro" id="trazo" aria-label="Trazo" hidden>
+      <label for="retardo">Retardo</label>
+      <select id="retardo"><option value="12">0,25 ms</option><option value="24" selected>0,5 ms</option><option value="48">1 ms</option></select>
+      <label for="persistencia">Persistencia</label>
+      <select id="persistencia"><option value="1200">25 ms</option><option value="2400">50 ms</option><option value="4800" selected>100 ms</option></select>
+      <span id="valores-trazo" class="dato" role="status"></span>
+    </section>
+    <div class="lienzo"><canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas><div id="marcas" aria-hidden="true"></div></div>
     <p id="diagnostico" role="alert"></p>
     <div class="leyenda">
       <span>Energía relativa</span>
@@ -31,6 +50,7 @@ document.body.innerHTML = `
       <span class="gradiente" aria-hidden="true"></span>
       <span class="dato">0 dB</span>
       <span>Más brillo, más energía</span>
+      <span id="estado-enfoque" class="dato"></span>
     </div>
     <p id="nombre" aria-live="polite"></p>
     <p id="aviso" aria-live="polite"></p>
@@ -61,10 +81,14 @@ function render() {
   tocar.textContent = failed ? "Reintentar salida" : "Reproducir";
   tocar.classList.toggle("primario", !!data && !playing);
   parar.disabled = !playing;
-  $("nombre").textContent = data
-    ? `${data.info.name} · ${fmt(data.info.frames)} · WAV PCM 16 bits · estéreo · 48 kHz`
+  $("nombre").textContent = data ? data.info.name : "";
+  $("aviso").textContent = data
+    ? [
+        describeSource(data.info),
+        data.info.trimmed ? "primeros 30 s" : fmt(data.info.frames),
+        data.info.source.gapless === false ? "inicio aproximado: el MP3 no declara su retardo" : "",
+      ].filter(Boolean).join(" · ")
     : "";
-  $("aviso").textContent = data?.info.trimmed ? "Vista previa de los primeros 30 s" : "";
   $("tiempo").textContent = fmt(state?.frame ?? 0);
   const prog = $<HTMLProgressElement>("progreso");
   if (busy) prog.removeAttribute("value"); // indeterminate while preparing
@@ -80,17 +104,49 @@ parar.onclick = () => void controller.stop();
 
 let scene: ReturnType<typeof createScene> | null = null;
 try {
-  scene = createScene($<HTMLCanvasElement>("escena"));
+  scene = createScene($<HTMLCanvasElement>("escena"), $("marcas"));
 } catch {
   $("diagnostico").textContent =
     "Esta ventana no puede dibujar con WebGL 2. Actualiza el controlador de vídeo; el audio sigue disponible.";
   $("escena").hidden = true;
-  document.querySelectorAll<HTMLElement>(".leyenda, .vistas").forEach((el) => (el.hidden = true));
+  document.querySelectorAll<HTMLElement>(".leyenda, .vistas, .lienzo, .espectro").forEach((el) => (el.hidden = true));
   document.querySelectorAll<HTMLButtonElement>(".vistas button").forEach((b) => (b.disabled = true));
 }
 
+// Filtro y enfoque: solo cambian el dibujo; nunca tocan PCM, posición ni ejecución.
+let maxByte = 255;
+const nivel = $<HTMLInputElement>("nivel");
+const spectrum = createSpectrum((db, enfoque) => {
+  nivel.value = String(db);
+  scene?.setSpectrum(db, enfoque);
+  $("nivel-valor").textContent = `${db} dB`.replace("-", "−");
+  $("enfoque").setAttribute("aria-pressed", String(enfoque));
+  $("sin-puntos").hidden = !controller.data || cutoff(db) <= maxByte;
+  const on = enfoque && (controller.state?.phase === "playing" || (controller.state?.frame ?? 0) > 0);
+  $("estado-enfoque").textContent = on ? "Enfoque activo: 5 intervalos de 0,1 s" : "";
+});
+const resetSpectrum = () => spectrum.reset();
+nivel.oninput = () => spectrum.setDb(Number(nivel.value));
+$("todo").onclick = resetSpectrum;
+$("enfoque").onclick = () => spectrum.toggleFocus();
+
+const retardo = $<HTMLSelectElement>("retardo"), persistencia = $<HTMLSelectElement>("persistencia");
+const trazo = createTraceSettings((d, l) => {
+  retardo.value = String(d);
+  persistencia.value = String(l);
+  scene?.setTrace(d, l);
+  $("valores-trazo").textContent = traceLegend(d, l);
+});
+retardo.onchange = () => trazo.setDelay(Number(retardo.value) as Delay);
+persistencia.onchange = () => trazo.setLength(Number(persistencia.value) as Length);
+trazo.reset(); // texto inicial
+
 function setView(mode: Mode) {
   scene?.view(mode);
+  $("espectro").hidden = mode === "trace"; // los valores se conservan
+  $("trazo").hidden = mode !== "trace";
+  document.querySelector<HTMLElement>(".leyenda")!.hidden = mode === "trace"; // dB no aplica al microscopio
+  $("reset").hidden = mode === "planes";
   document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.vista === mode)),
   );
@@ -104,6 +160,7 @@ $("reset").onclick = () => scene?.reset();
 function onKey(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target as HTMLElement;
+  if (t.closest("input, select, textarea")) return; // el deslizador conserva sus flechas
   if (e.key === " ") {
     if (e.repeat) return e.preventDefault();
     if (t.closest("button, a, input, select, textarea, summary")) return;
@@ -128,13 +185,21 @@ function animationLoop(now: number) {
       geometrías: scene?.stats().geometries ?? 0,
       texturas: scene?.stats().textures ?? 0,
       programas: scene?.stats().programs ?? 0,
+      saturaciones: controller.data?.info.source.saturated ?? "–",
     });
   }
   void controller.poll(now);
   if (controller.data !== loaded) {
     loaded = controller.data;
-    if (controller.data) scene?.load(controller.data);
+    if (!controller.data) scene?.clear();
+    else {
+      scene?.load(controller.data);
+      maxByte = controller.data.volume.reduce((m, b) => (b > m ? b : m), 0);
+      resetSpectrum();
+      trazo.reset();
+    }
   }
+  if (spectrum.state.focus) spectrum.setDb(spectrum.state.db); // la leyenda sigue al estado de reproducción
   scene?.draw(controller.state);
   raf = requestAnimationFrame(animationLoop);
 }

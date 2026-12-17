@@ -1,6 +1,9 @@
 pub mod analysis;
 pub mod clock;
 pub mod commands;
+pub mod convert;
+pub mod import;
+pub mod mp3;
 pub mod player;
 pub mod session;
 pub mod wav;
@@ -11,7 +14,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(std::sync::Mutex::new(session::Session::default()))
         .invoke_handler(tauri::generate_handler![
-            commands::open_wav,
+            commands::open_audio,
             commands::get_volume,
             commands::get_left,
             commands::play,

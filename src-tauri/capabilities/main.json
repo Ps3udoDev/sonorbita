@@ -4,7 +4,7 @@
   "description": "Permisos de la ventana principal",
   "windows": ["main"],
   "permissions": [
-    "allow-open-wav",
+    "allow-open-audio",
     "allow-get-volume",
     "allow-get-left",
     "allow-play",

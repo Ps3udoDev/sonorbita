@@ -51,15 +51,15 @@ export function bandHz(y: number): number {
   return 20 * Math.pow(1000, y);
 }
 
-/** Ternas (s[n], s[n-24], s[n-48]) / 32768 de los últimos 4 800 puntos válidos. */
-export function trace(left: Int16Array, endExclusive: number): Float32Array {
+/** Ternas (s[n], s[n-d], s[n-2d]) / 32768 de los últimos `length` puntos válidos; solo usa muestras anteriores a `endExclusive`. */
+export function trace(left: Int16Array, endExclusive: number, delay = 24, length = BLOCK): Float32Array {
   const end = Math.min(Math.max(0, Math.floor(endExclusive)), left.length);
-  const from = Math.max(48, end - BLOCK);
+  const from = Math.max(2 * delay, end - length);
   const out = new Float32Array(Math.max(0, end - from) * 3);
   for (let n = from, k = 0; n < end; n++, k += 3) {
     out[k] = left[n] / 32768;
-    out[k + 1] = left[n - 24] / 32768;
-    out[k + 2] = left[n - 48] / 32768;
+    out[k + 1] = left[n - delay] / 32768;
+    out[k + 2] = left[n - 2 * delay] / 32768;
   }
   return out;
 }

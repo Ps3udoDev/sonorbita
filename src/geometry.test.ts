@@ -29,4 +29,23 @@ describe("geometry", () => {
     expect(bandHz(0)).toBeCloseTo(20);
     expect(bandHz(1)).toBeCloseTo(20000);
   });
+  it("recalcula el trazo detenido sin utilizar el futuro", () => {
+    for (const d of [12, 24, 48]) for (const n of [1200, 2400, 4800]) {
+      const a = new Int16Array(5100);
+      a[4999] = 8192;
+      a[4999 - d] = -16384;
+      a[4999 - 2 * d] = 4096;
+      a[5000] = 32767;
+      const v = trace(a, 5000, d, n);
+      expect(v.length).toBe(3 * n);
+      expect([...v.slice(-3)]).toEqual([0.25, -0.5, 0.125]);
+      expect(trace(a, 2 * d, d, n).length).toBe(0);
+      expect(trace(new Int16Array(5100), 5000, d, n).every((x) => x === 0)).toBe(true);
+    }
+  });
+  it("R2: el último medio intervalo de 1,05 s centra Z en 1,025 s", () => {
+    const v = new Uint8Array(11 * 96 * 17);
+    v[10 * 96 * 17] = 9;
+    expect(points(v, 50400).xyz[2]).toBeCloseTo(1.025);
+  });
 });

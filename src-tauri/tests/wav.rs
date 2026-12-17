@@ -1,5 +1,6 @@
 mod common;
-use sonorbita_lib::wav::{WavError, read_preview};
+use sonorbita_lib::convert::ConvertError;
+use sonorbita_lib::import::{ImportError, read_audio};
 
 #[test]
 fn limites_y_recorte() {
@@ -11,7 +12,7 @@ fn limites_y_recorte() {
         let bytes = common::wav(n);
         common::with_file(&bytes, |p| {
             let antes = std::fs::read(p).unwrap();
-            let c = read_preview(p).unwrap();
+            let c = read_audio(p).unwrap().clip;
             assert_eq!(
                 (c.frames, c.trimmed, c.pcm.len()),
                 (esperado, recorte, 2 * esperado)
@@ -20,7 +21,10 @@ fn limites_y_recorte() {
         });
     }
     common::with_file(&common::wav(47_999), |p| {
-        assert!(matches!(read_preview(p), Err(WavError::TooShort)))
+        assert!(matches!(
+            read_audio(p),
+            Err(ImportError::Convert(ConvertError::TooShort))
+        ))
     });
 }
 
@@ -29,25 +33,33 @@ fn rechaza_sufijo_truncado() {
     let mut b = common::wav(1_488_000);
     b.truncate(b.len() - 4);
     common::with_file(&b, |p| {
-        assert!(matches!(read_preview(p), Err(WavError::Malformed)))
+        assert!(matches!(read_audio(p), Err(ImportError::Decode)))
     });
     b[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
-    common::with_file(&b, |p| assert!(read_preview(p).is_err()));
+    common::with_file(&b, |p| assert!(read_audio(p).is_err()));
     // RIFF consistente con el archivo; solo el tamaño de `data` desborda
     let mut c = common::wav(48_000);
     c[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
     common::with_file(&c, |p| {
-        assert!(matches!(read_preview(p), Err(WavError::Malformed)))
+        assert!(matches!(read_audio(p), Err(ImportError::Decode)))
     });
 }
 
 #[test]
 fn formatos_excluidos() {
     use hound::{SampleFormat::*, WavSpec, WavWriter};
-    for (channels, sample_rate, bits, sample_format) in [
-        (1, 48_000, 16, Int),
-        (2, 44_100, 16, Int),
-        (2, 48_000, 32, Float),
+    for (channels, sample_rate, bits, sample_format, texto) in [
+        (1, 44_100, 16, Int, "mono PCM de 16 bits a 44,1 kHz"),
+        (1, 48_000, 16, Int, "mono PCM de 16 bits a 48 kHz"),
+        (2, 32_000, 16, Int, "estéreo PCM de 16 bits a 32 kHz"),
+        (
+            2,
+            48_000,
+            32,
+            Float,
+            "estéreo de coma flotante de 32 bits a 48 kHz",
+        ),
+        (2, 48_000, 24, Int, "estéreo PCM de 24 bits a 48 kHz"),
     ] {
         let mut cur = std::io::Cursor::new(Vec::new());
         let mut w = WavWriter::new(
@@ -61,15 +73,21 @@ fn formatos_excluidos() {
         )
         .unwrap();
         for _ in 0..100 {
-            if sample_format == Float {
-                w.write_sample(0f32).unwrap()
-            } else {
-                w.write_sample(0i16).unwrap()
+            match (sample_format, bits) {
+                (Float, _) => w.write_sample(0f32).unwrap(),
+                (_, 24) => w.write_sample(0i32).unwrap(),
+                _ => w.write_sample(0i16).unwrap(),
             }
         }
         w.finalize().unwrap();
         common::with_file(cur.get_ref(), |p| {
-            assert!(matches!(read_preview(p), Err(WavError::Format)))
+            let e = read_audio(p).unwrap_err();
+            assert!(
+                matches!(e, ImportError::Format { channels: c, rate: r, .. } if (c, r) == (channels, sample_rate))
+            );
+            let m = e.to_string();
+            assert!(m.contains(texto), "{m}");
+            assert!(!m.contains(&*p.to_string_lossy()));
         });
     }
 }
@@ -77,7 +95,7 @@ fn formatos_excluidos() {
 #[test]
 fn archivo_excesivo() {
     common::with_sparse_file(134_217_729, |p| {
-        assert!(matches!(read_preview(p), Err(WavError::TooLarge)))
+        assert!(matches!(read_audio(p), Err(ImportError::TooLarge)))
     });
 }
 
@@ -85,12 +103,12 @@ fn archivo_excesivo() {
 fn rechaza_rutas_no_locales() {
     for p in [r"\\servidor\recurso\a.wav", r"\\?\C:\a.wav", r"\\.\COM1"] {
         assert!(matches!(
-            read_preview(std::path::Path::new(p)),
-            Err(WavError::NotLocal)
+            read_audio(std::path::Path::new(p)),
+            Err(ImportError::NotLocal)
         ));
     }
     assert!(matches!(
-        read_preview(&std::env::temp_dir()),
-        Err(WavError::NotLocal)
+        read_audio(&std::env::temp_dir()),
+        Err(ImportError::NotLocal)
     ));
 }
