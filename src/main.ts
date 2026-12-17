@@ -16,13 +16,19 @@ document.body.innerHTML = `
     <header>
       <img class="firma" src="${firma}" alt="Sonórbita" width="144" />
       <img class="simbolo" src="${simbolo}" alt="Sonórbita" width="32" height="32" />
+      <button type="button" id="abrir" class="primario">Abrir audio</button>
+      <div class="descripcion"><p id="nombre" aria-live="polite"></p><p id="aviso" aria-live="polite"></p></div>
     </header>
     <section class="controles">
-      <button type="button" id="abrir" class="primario">Abrir audio</button>
       <button type="button" id="tocar" disabled>Reproducir</button>
       <button type="button" id="parar" disabled>Detener</button>
       <span id="modo" class="dato" role="status"></span>
+      <p id="tiempo" class="dato" aria-live="off">—</p>
     </section>
+    <div class="barra">
+      <progress id="progreso" max="1" value="0" aria-label="Progreso"></progress>
+      <input type="range" id="inspeccion" min="0" max="0" step="1" value="0" aria-label="Inspeccionar instante" hidden />
+    </div>
     <section class="vistas" aria-label="Vistas">
       <button type="button" data-vista="volume" aria-pressed="true">Volumen 3D</button>
       <button type="button" data-vista="planes" aria-pressed="false">Proyecciones 2D</button>
@@ -46,7 +52,7 @@ document.body.innerHTML = `
       <span id="valores-trazo" class="dato" role="status"></span>
     </section>
     <div class="lienzo"><canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas><div id="marcas" aria-hidden="true"></div></div>
-    <p id="diagnostico" role="alert"></p>
+    <p id="guia-escena" class="guia"></p>
     <div class="leyenda">
       <span>Energía relativa</span>
       <span class="dato">−60 dB</span>
@@ -56,15 +62,10 @@ document.body.innerHTML = `
       <span id="bloque" class="dato"></span>
       <span id="estado-enfoque" class="dato"></span>
     </div>
-    <p id="nombre" aria-live="polite"></p>
-    <p id="aviso" aria-live="polite"></p>
-    <p id="tiempo" class="dato" aria-live="off">—</p>
-    <div class="barra">
-      <progress id="progreso" max="1" value="0" aria-label="Progreso"></progress>
-      <input type="range" id="inspeccion" min="0" max="0" step="1" value="0" aria-label="Inspeccionar instante" hidden />
-    </div>
+    <p id="diagnostico" role="alert"></p>
     <p id="sync" aria-live="polite"></p>
     <p id="error" role="alert"></p>
+    <div id="medidas"></div>
   </main>`;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -80,7 +81,7 @@ function render() {
   tocar.textContent = failed ? "Reintentar salida" : "Reproducir desde el inicio";
   tocar.classList.toggle("primario", !!data && !playing);
   parar.disabled = !playing;
-  $("nombre").textContent = data ? data.info.name : "";
+  $("nombre").textContent = $("nombre").title = data ? data.info.name : "";
   $("aviso").textContent = data
     ? [
         describeSource(data.info),
@@ -99,12 +100,12 @@ parar.onclick = () => void controller.stop();
 
 let scene: ReturnType<typeof createScene> | null = null;
 try {
-  scene = createScene($<HTMLCanvasElement>("escena"), $("marcas"));
+  scene = createScene($<HTMLCanvasElement>("escena"), $("marcas"), $("guia-escena"));
 } catch {
   $("diagnostico").textContent =
     "Esta ventana no puede dibujar con WebGL 2. Actualiza el controlador de vídeo; el audio sigue disponible.";
   $("escena").hidden = true;
-  document.querySelectorAll<HTMLElement>(".leyenda, .vistas, .lienzo, .espectro").forEach((el) => (el.hidden = true));
+  document.querySelectorAll<HTMLElement>(".leyenda, .vistas, .lienzo, .espectro, #guia-escena").forEach((el) => (el.hidden = true));
   document.querySelectorAll<HTMLButtonElement>(".vistas button").forEach((b) => (b.disabled = true));
 }
 
@@ -178,6 +179,7 @@ window.addEventListener("keydown", onKey);
 // One animation loop, one renderer: poll state, then draw the same presentation everywhere.
 let raf = 0;
 let loaded: unknown = null;
+let refocus = false;
 const shown = new Map<string, string | number | null>();
 /** Escribe en el DOM solo cuando cambia el valor. */
 function put(id: string, v: string | number | null) {
@@ -187,7 +189,7 @@ function put(id: string, v: string | number | null) {
   if (el instanceof HTMLProgressElement) v === null ? el.removeAttribute("value") : (el.value = v as number);
   else el.textContent = v as string;
 }
-const panel = import.meta.env.VITE_METRICS === "1" ? createPanel() : null;
+const panel = import.meta.env.VITE_METRICS === "1" ? createPanel($("medidas")) : null;
 function animationLoop(now: number) {
   if (panel) {
     panel.frame(now);
@@ -222,9 +224,12 @@ function animationLoop(now: number) {
   // Un solo hueco: barra de inspección en reposo; progreso de lectura al sonar, preparar, sin datos o sin WebGL.
   const inspecting = !!p && !!scene && controller.canInspect();
   if (inspeccion.hidden === inspecting) {
+    if (!inspecting && inspeccion === document.activeElement) refocus = true;
     inspeccion.hidden = !inspecting;
     $("progreso").hidden = inspecting;
   }
+  if (inspecting) refocus = false;
+  if (refocus && !parar.disabled) (parar.focus(), (refocus = false)); // el foco no cae al cuerpo al ocultarse la barra
   if (p && inspecting) {
     const v = String(p.frame);
     if (inspeccion.value !== v) inspeccion.value = v; // también deshace un paso nativo

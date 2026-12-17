@@ -37,12 +37,12 @@ export function createIntervals() {
   }
 }
 
-/** Panel local (solo VITE_METRICS=1): intervalos por pasada y contadores; plegable, en el flujo; no escribe ni envía nada. */
-export function createPanel() {
+/** Panel local (solo VITE_METRICS=1): intervalos por pasada y contadores; plegable, en una fila reservada de main; no escribe ni envía nada. */
+export function createPanel(host: HTMLElement) {
   const box = document.createElement("details")
   box.id = "metricas"
   box.innerHTML = `<summary>Mediciones</summary><div class="metricas-botones"><button type="button" data-m="start">Iniciar pasada</button><button type="button" data-m="stop">Terminar pasada</button></div><pre></pre>`
-  document.body.append(box)
+  host.append(box)
   const pre = box.querySelector("pre") as HTMLPreElement
   const rec = createIntervals()
   let recording = false

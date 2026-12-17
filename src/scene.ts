@@ -95,7 +95,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
+export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, guide?: HTMLElement) {
   // Lanza si no hay WebGL 2: main.ts muestra el diagnóstico.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -120,11 +120,12 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     overlay?.appendChild(el);
     marks.push({ el, parent, pos, mode, essential, ax, file, len: text.length, at });
   };
-  const guide = overlay?.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
+  const ownGuide = !guide && !!overlay; // sin fila propia, la guía vive en la capa de marcas
+  if (ownGuide) guide = overlay!.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
   const GUIDE: Record<Mode, string> = {
-    volume: "Inicio: 0 s. El tiempo avanza hacia el fondo · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
-    trace: "Muestra solo el canal izquierdo: x = L[n], y = L[n−d], z = L[n−2d]. El origen es el silencio; el tiempo avanza a lo largo del trazo hasta la punta naranja",
-    planes: "Arriba: frecuencia (graves abajo, agudos arriba). Abajo: balance (Izquierda/Derecha). El tiempo avanza hacia la derecha",
+    volume: "Origen: 0 s; el tiempo avanza hacia el fondo, hasta el final del clip · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
+    trace: "Canal izquierdo: x = L[n], y = L[n−d], z = L[n−2d], con el retardo d y la persistencia elegidos. El origen es el silencio; el tiempo avanza a lo largo del trazo hasta la punta naranja",
+    planes: "Arriba: eje Frecuencia (graves abajo, agudos arriba). Abajo: eje Balance (Izquierda/Derecha). El tiempo avanza hacia la derecha",
   };
   if (guide) guide.textContent = GUIDE.volume;
   function placeMarks(camV: THREE.Camera) {
@@ -593,7 +594,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       ro.disconnect();
       SPATIAL.forEach((k) => controls[k].dispose());
       marks.forEach((m) => m.el.remove());
-      guide?.remove();
+      if (ownGuide) guide?.remove();
       file = replaceResources(file, []);
       replaceResources(fixed, []);
       renderer.dispose();
