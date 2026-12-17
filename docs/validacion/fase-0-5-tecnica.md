@@ -26,6 +26,8 @@ Esta hoja no acredita mediciones físicas ni el piloto C. 0.5A y 0.5B son entreg
 
 Generados antes de probar Rust: `cargo run --locked --manifest-path src-tauri/Cargo.toml --example calibracion` → `fixtures/calibracion.wav` (5 760 044 bytes, WAV 48 kHz, 30 s). `fixtures/fase-0-5/` ya existía y completo (8 MP3 sintéticos: 44,1 y 48 kHz × CBR/VBR × con y sin Xing; 4 WAV de referencia `*-xing.wav`; `patron-44100.wav` de 5 292 078 bytes; casos `corto-44100-cbr-xing.*`) y se conservó. Todo está ignorado por Git.
 
+`cargo test` exige estos fixtures generados: primero `cargo run --locked --manifest-path src-tauri/Cargo.toml --example calibracion` y luego `./scripts/generar-pruebas-mp3.ps1` (necesita ffmpeg con libmp3lame; solo datos de prueba).
+
 ## 3. Evidencia automática (ejecutada sobre `aae8112`, en este orden, ninguna falló)
 
 | Comando | Exit | Resultado |

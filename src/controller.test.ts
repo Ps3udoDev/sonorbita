@@ -58,11 +58,11 @@ describe("controller", () => {
     expect(c.busy).toBe(false);
   });
 
-  it("conserva datos si el WAV es inválido o se cancela", async () => {
+  it("conserva datos si el archivo no es válido o se cancela", async () => {
     const a = fakeApi();
     const c = createController(a, () => {});
     await c.open();
-    a.open_audio = async () => { throw { code: "wav", message: "Este archivo es mono." }; };
+    a.open_audio = async () => { throw { code: "format", message: "Este archivo es mono." }; };
     await c.open();
     expect(c.data).not.toBeNull();
     expect(c.error).toBe("Este archivo es mono.");

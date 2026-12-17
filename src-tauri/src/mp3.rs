@@ -141,8 +141,10 @@ pub fn decode(mut file: File) -> Result<Preview, ImportError> {
         ..Default::default()
     };
     // symphonia 0.5.5 calcula num_frames·1152 − retardo − relleno sin comprobar. Con un Xing
-    // incoherente eso entra en pánico en depuración (catch_unwind) y da la vuelta en release
-    // (overflow-checks desactivado), dejando un n_frames imposible para un recuento u32.
+    // incoherente eso entra en pánico en depuración y da la vuelta en release (overflow-checks
+    // desactivado), dejando un n_frames imposible para un recuento u32. Release desenrolla la
+    // pila (sin panic = "abort"): catch_unwind lo convierte en error aquí y, en el bucle de
+    // paquetes, el JoinError de spawn_blocking en open_audio libera la apertura.
     let mut reader = catch_unwind(AssertUnwindSafe(|| MpaReader::try_new(mss, &opts)))
         .map_err(|_| ImportError::Decode)?
         .map_err(|_| ImportError::Decode)?;
@@ -192,6 +194,8 @@ pub fn decode(mut file: File) -> Result<Preview, ImportError> {
         buf.copy_interleaved_ref(decoded);
         conv.push(buf.samples().as_chunks::<2>().0)?;
     };
+    // shortcut: asume cuadros contiguos (symphonia salta basura y resincroniza; una cola truncada
+    // a 1–3 bytes puede aceptarse); cambiar a un escaneo de sincronía si aparece un MP3 real así.
     if eof && len.saturating_sub(end) >= 4 {
         // Un cuadro compatible que no cabe en lo que queda es un paquete truncado.
         let mut h = [0u8; 4];
