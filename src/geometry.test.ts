@@ -29,4 +29,9 @@ describe("geometry", () => {
     expect(bandHz(0)).toBeCloseTo(20);
     expect(bandHz(1)).toBeCloseTo(20000);
   });
+  it("R2: el último medio intervalo de 1,05 s centra Z en 1,025 s", () => {
+    const v = new Uint8Array(11 * 96 * 17);
+    v[10 * 96 * 17] = 9;
+    expect(points(v, 50400).xyz[2]).toBeCloseTo(1.025);
+  });
 });

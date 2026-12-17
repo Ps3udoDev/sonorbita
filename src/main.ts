@@ -5,6 +5,7 @@ import { api } from "./api";
 import { createController, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
+import { cutoff } from "./viewSettings";
 
 document.body.innerHTML = `
   <main>
@@ -23,6 +24,15 @@ document.body.innerHTML = `
       <button type="button" data-vista="trace" aria-pressed="false">Microscopio</button>
       <button type="button" id="reset">Restablecer</button>
     </section>
+    <section class="espectro" id="espectro" aria-label="Filtro de energía">
+      <label for="nivel">Nivel mínimo</label>
+      <input type="range" id="nivel" min="-60" max="0" step="1" value="-60" list="marca-nivel" />
+      <datalist id="marca-nivel"><option value="-45" label="−45"></option></datalist>
+      <output id="nivel-valor" class="dato" for="nivel">−60 dB</output>
+      <button type="button" id="todo">Ver todo</button>
+      <button type="button" id="enfoque" aria-pressed="false">Enfocar instante</button>
+      <span id="sin-puntos" class="aviso-nivel" role="status" hidden>Sin puntos a este nivel</span>
+    </section>
     <div class="lienzo"><canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas><div id="marcas" aria-hidden="true"></div></div>
     <p id="diagnostico" role="alert"></p>
     <div class="leyenda">
@@ -31,6 +41,7 @@ document.body.innerHTML = `
       <span class="gradiente" aria-hidden="true"></span>
       <span class="dato">0 dB</span>
       <span>Más brillo, más energía</span>
+      <span id="estado-enfoque" class="dato"></span>
     </div>
     <p id="nombre" aria-live="polite"></p>
     <p id="aviso" aria-live="polite"></p>
@@ -89,8 +100,30 @@ try {
   document.querySelectorAll<HTMLButtonElement>(".vistas button").forEach((b) => (b.disabled = true));
 }
 
+// Filtro y enfoque: solo cambian el dibujo; nunca tocan PCM, posición ni ejecución.
+let enfoque = false, maxByte = 255;
+const nivel = $<HTMLInputElement>("nivel");
+function applySpectrum() {
+  const db = Number(nivel.value);
+  scene?.setSpectrum(db, enfoque);
+  $("nivel-valor").textContent = `${db} dB`.replace("-", "−");
+  $("enfoque").setAttribute("aria-pressed", String(enfoque));
+  $("sin-puntos").hidden = !controller.data || cutoff(db) <= maxByte;
+  const on = enfoque && (controller.state?.phase === "playing" || (controller.state?.frame ?? 0) > 0);
+  $("estado-enfoque").textContent = on ? "Enfoque activo: 5 intervalos de 0,1 s" : "";
+}
+function resetSpectrum() {
+  nivel.value = "-60";
+  enfoque = false;
+  applySpectrum();
+}
+nivel.oninput = applySpectrum;
+$("todo").onclick = resetSpectrum;
+$("enfoque").onclick = () => { enfoque = !enfoque; applySpectrum(); };
+
 function setView(mode: Mode) {
   scene?.view(mode);
+  $("espectro").hidden = mode === "trace"; // los valores se conservan
   $("reset").hidden = mode === "planes";
   document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.vista === mode)),
@@ -134,8 +167,13 @@ function animationLoop(now: number) {
   void controller.poll(now);
   if (controller.data !== loaded) {
     loaded = controller.data;
-    if (controller.data) scene?.load(controller.data);
+    if (controller.data) {
+      scene?.load(controller.data);
+      maxByte = controller.data.volume.reduce((m, b) => (b > m ? b : m), 0);
+      resetSpectrum();
+    }
   }
+  if (enfoque) applySpectrum(); // la leyenda sigue al estado de reproducción
   scene?.draw(controller.state);
   raf = requestAnimationFrame(animationLoop);
 }

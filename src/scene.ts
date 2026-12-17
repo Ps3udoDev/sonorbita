@@ -3,7 +3,7 @@ import { TrackballControls } from "three/examples/jsm/controls/TrackballControls
 import type { State } from "./api";
 import type { DataSet } from "./controller";
 import { points, project, trace } from "./geometry";
-import { createCameras, fitDistance, formatHz } from "./viewSettings";
+import { createCameras, cutoff, fitDistance, focusRange, formatHz, visibleLevel } from "./viewSettings";
 
 export type Mode = "volume" | "planes" | "trace";
 type Res = { dispose(): void };
@@ -34,22 +34,46 @@ const LUT: THREE.Color[] = Array.from({ length: 256 }, (_, v) => {
     : new THREE.Color(LAVANDA).lerp(new THREE.Color(NIEBLA), (t - 0.6) / 0.4);
 });
 
-function texture(arr: Uint8Array, w: number, h: number): THREE.DataTexture {
-  const d = new Uint8Array(w * h * 4);
-  const bg = new THREE.Color(NOCHE).convertLinearToSRGB();
+const SRGB = LUT.map((c) => c.clone().convertLinearToSRGB());
+const BG = new THREE.Color(NOCHE).convertLinearToSRGB();
+const CONTEXT = 0.15; // opacidad del contexto fuera de la franja de enfoque
+
+/** Rellena la textura con el mismo corte que 3D; las columnas fuera de `range` se atenúan sin renormalizar. */
+function paint(d: Uint8Array, arr: Uint8Array, w: number, h: number, db: number, range: [number, number] | null) {
   for (let r = 0; r < h; r++)
     for (let t = 0; t < w; t++) {
-      const v = arr[t * h + r];
-      const c = v ? LUT[v].clone().convertLinearToSRGB() : bg;
+      const v = visibleLevel(arr[t * h + r], db);
+      const c = v ? SRGB[v] : BG;
+      const a = range && (t < range[0] || t > range[1]) && v ? CONTEXT : 1;
       const i = (r * w + t) * 4;
-      d[i] = c.r * 255; d[i + 1] = c.g * 255; d[i + 2] = c.b * 255; d[i + 3] = 255;
+      d[i] = (c.r * a + BG.r * (1 - a)) * 255; d[i + 1] = (c.g * a + BG.g * (1 - a)) * 255; d[i + 2] = (c.b * a + BG.b * (1 - a)) * 255; d[i + 3] = 255;
     }
-  const tex = new THREE.DataTexture(d, w, h, THREE.RGBAFormat);
+}
+
+function texture(w: number, h: number): THREE.DataTexture {
+  const tex = new THREE.DataTexture(new Uint8Array(w * h * 4), w, h, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.magFilter = tex.minFilter = THREE.NearestFilter;
-  tex.needsUpdate = true;
   return tex;
 }
+
+const PT_VERT = `
+uniform float uCut, uFocus, uMin, uMax, uPass, uSize;
+attribute vec3 aCol; attribute vec2 aInfo; // x = byte, y = bloque temporal
+varying vec3 vCol;
+void main() {
+  bool inside = aInfo.y >= uMin && aInfo.y <= uMax;
+  bool drop = aInfo.x < uCut || (uFocus > 0.5 && (uPass < 0.5 ? !inside : inside));
+  vCol = aCol;
+  gl_PointSize = uSize;
+  gl_Position = drop ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const PT_FRAG = `
+uniform float uAlpha; varying vec3 vCol;
+void main() {
+  gl_FragColor = vec4(vCol, uAlpha);
+  #include <colorspace_fragment>
+}`;
 
 export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   // Lanza si no hay WebGL 2: main.ts muestra el diagnóstico.
@@ -193,6 +217,35 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   mark("+1", sceneTr, new THREE.Vector3(1.1, 0, 0), "trace", false);
   let traceEnd = -1;
 
+  // ---- Filtro y enfoque: uniformes compartidos por las dos pasadas de puntos ----
+  let db = -60, focus = false;
+  const U = { uCut: { value: 1 }, uFocus: { value: 0 }, uMin: { value: 0 }, uMax: { value: 0 } };
+  let tex2d: Array<{ tex: THREE.DataTexture; arr: Uint8Array; w: number; h: number; key: string }> = [];
+  let ctxPts: THREE.Points | null = null;
+  const band3 = new THREE.Group(); // franja de enfoque en el volumen (hijo de volData: z en segundos)
+  const band2 = ROW_Y.map(() => new THREE.Group());
+  {
+    const outline = (g: THREE.Group, geom: THREE.BufferGeometry, grow: number) => {
+      for (const [color, sc] of [[NOCHE, grow], [MELOCOTON, 1]] as const) {
+        const l = new THREE.LineSegments(geom, mat(new THREE.LineBasicMaterial({ color })));
+        l.scale.set(sc, sc, 1); l.renderOrder = 5;
+        g.add(l);
+      }
+    };
+    const box = geo(new THREE.BoxGeometry(2, 1, 1).translate(0, 0.5, 0.5));
+    band3.add(new THREE.Mesh(box, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide }))));
+    outline(band3, geo(new THREE.EdgesGeometry(box)), 1.01);
+    volData.add(band3);
+    const rect = geo(new THREE.PlaneGeometry(1, 1).translate(0.5, 0.5, 0));
+    band2.forEach((g, i) => {
+      g.add(new THREE.Mesh(rect, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, depthWrite: false }))));
+      outline(g, geo(new THREE.EdgesGeometry(rect)), 1.01);
+      g.position.set(0, ROW_Y[i], 0.05);
+      scenePl.add(g);
+    });
+    band3.visible = false; band2.forEach((g) => (g.visible = false));
+  }
+
   // ---- Cámaras y controles: uno por vista espacial, persistentes sobre el mismo canvas ----
   const cameras = createCameras();
   const controls = {
@@ -265,7 +318,39 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   ro.observe(canvas);
   resize();
 
+  /** Aplica corte y franja: solo uniformes y texturas pequeñas; nunca regenera la FFT ni sube geometrías. */
+  function syncSpectrum(state: State | null) {
+    const frames = data?.info.frames ?? 0;
+    const started = !!state && (state.phase === "playing" || state.frame > 0);
+    const range = focus && started ? focusRange(state?.frame ?? 0, frames) : null;
+    U.uCut.value = cutoff(db);
+    U.uFocus.value = range ? 1 : 0;
+    if (range) { U.uMin.value = range[0]; U.uMax.value = range[1]; }
+    if (ctxPts) ctxPts.visible = !!range;
+    const dur = frames / RATE;
+    band3.visible = !!range;
+    band2.forEach((g) => (g.visible = !!range));
+    if (range && frames) {
+      const z0 = (range[0] * BLOCK) / RATE, z1 = Math.min(((range[1] + 1) * BLOCK) / RATE, dur);
+      band3.position.z = z0; band3.scale.z = z1 - z0;
+      const f0 = (range[0] * BLOCK) / frames, f1 = Math.min(1, ((range[1] + 1) * BLOCK) / frames);
+      band2.forEach((g) => { g.position.x = f0 * qw; g.scale.x = (f1 - f0) * qw; });
+    }
+    for (const t of tex2d) {
+      const key = `${db}|${range ? range.join() : ""}`;
+      if (t.key === key) continue;
+      t.key = key;
+      paint(t.tex.image.data as Uint8Array, t.arr, t.w, t.h, db, range);
+      t.tex.needsUpdate = true;
+    }
+  }
+
   const api = {
+    /** Umbral en dB enteros y enfoque; solo cambia lo que se dibuja, nunca el audio ni la posición. */
+    setSpectrum(nextDb: number, nextFocus: boolean) {
+      db = Math.min(0, Math.max(-60, Math.round(nextDb)));
+      focus = nextFocus;
+    },
     load(d: DataSet) {
       for (const f of fileObjs) f.parent.remove(f.o);
       fileObjs = []; quads.length = 0;
@@ -280,21 +365,40 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
 
       const { xyz, levels } = points(d.volume, d.info.frames);
       const col = new Float32Array(levels.length * 3);
-      levels.forEach((v, i) => { col[i * 3] = LUT[v].r; col[i * 3 + 1] = LUT[v].g; col[i * 3 + 2] = LUT[v].b; });
+      const info = new Float32Array(levels.length * 2);
+      levels.forEach((v, i) => {
+        col[i * 3] = LUT[v].r; col[i * 3 + 1] = LUT[v].g; col[i * 3 + 2] = LUT[v].b;
+        info[i * 2] = v; info[i * 2 + 1] = Math.floor((xyz[i * 3 + 2] * RATE) / BLOCK);
+      });
       const g = geo(new THREE.BufferGeometry(), res);
       g.setAttribute("position", new THREE.BufferAttribute(xyz, 3));
-      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-      const pts = new THREE.Points(g, mat(new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true }), res));
-      add(volData, pts);
+      g.setAttribute("aCol", new THREE.BufferAttribute(col, 3));
+      g.setAttribute("aInfo", new THREE.BufferAttribute(info, 2));
+      const pass = (p: number, alpha: number, depth: boolean) => {
+        const m = mat(new THREE.ShaderMaterial({
+          vertexShader: PT_VERT, fragmentShader: PT_FRAG, transparent: true, depthWrite: depth,
+          uniforms: { ...U, uPass: { value: p }, uAlpha: { value: alpha }, uSize: { value: 3 * renderer.getPixelRatio() } },
+        }), res);
+        const o = new THREE.Points(g, m);
+        o.renderOrder = p === 1 ? 0 : 1; // primero el contexto, luego los puntos activos con profundidad
+        o.frustumCulled = false;
+        return add(volData, o) as THREE.Points;
+      };
+      pass(0, 1, true);
+      ctxPts = pass(1, CONTEXT, false);
       const durTxt = `${Math.round(dur * 10) / 10} s`.replace(".", ",");
       for (const [t, z] of [["0 s", 0], [durTxt, -ZLEN]] as const)
         mark(t, vol, new THREE.Vector3(-1.05, 0, z), "volume", true, 1, true);
       mark("Tiempo (s)", vol, new THREE.Vector3(-1.05, 0.5, -ZLEN / 2), "volume", false, 1, true);
 
       const blocks = Math.floor(d.volume.length / (BANDS * SIDES));
+      const span = d.info.frames / BLOCK; // la textura cubre la duración real: el último bloque ocupa su fracción verdadera
       const { bands, sides } = project(d.volume);
+      tex2d = [];
       [[bands, BANDS], [sides, SIDES]].forEach(([arr, rows], i) => {
-        const tex = texture(arr as Uint8Array, blocks, rows as number);
+        const tex = texture(blocks, rows as number);
+        tex.repeat.x = Math.min(blocks, span) / blocks;
+        tex2d.push({ tex, arr: arr as Uint8Array, w: blocks, h: rows as number, key: "" });
         res.push(tex);
         const q = new THREE.Mesh(
           geo(new THREE.PlaneGeometry(1, 1).translate(0.5, 0.5, 0), res),
@@ -303,8 +407,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
         q.position.y = ROW_Y[i];
         quads.push(q);
         add(scenePl, q);
-        const span = Math.min(1, dur / (blocks * 0.1));
-        for (const [t, fx] of [["0 s", 0], [durTxt, span]] as const) {
+        for (const [t, fx] of [["0 s", 0], [durTxt, 1]] as const) {
           mark2d(t, i, fx, 0, ROW_Y[i] - 0.08, 0.5, true, true);
         }
       });
@@ -323,9 +426,9 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       const sec = frame / RATE;
       const dur = Math.max(frames / RATE, 1e-3);
       renderer.setScissorTest(true);
+      syncSpectrum(state);
       if (mode === "planes") {
-        const blocks = data ? Math.floor(data.volume.length / (BANDS * SIDES)) : 1;
-        const x = Math.min(1, frame / RATE / (blocks * 0.1)) * qw;
+        const x = (frames ? frame / frames : 0) * qw; // fracción del ancho real
         cursors.forEach((c) => (c.position.x = x));
         cams.forEach((c, i) => {
           const r = i === 0 ? [0, h / 2] : [0, 0];

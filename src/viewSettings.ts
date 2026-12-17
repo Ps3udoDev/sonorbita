@@ -23,3 +23,21 @@ export function createCameras(): Record<"volume" | "trace", THREE.PerspectiveCam
   };
   return { volume: mk(), trace: mk() };
 }
+
+/** Byte mínimo visible para un umbral en dB enteros [−60, 0]; el cero nunca se muestra. */
+export function cutoff(db: number): number {
+  return 1 + Math.ceil((254 * (db + 60)) / 60);
+}
+
+/** El mismo corte para 3D y 2D: por debajo del umbral el byte desaparece (0), sin renormalizar. */
+export function visibleLevel(byte: number, db: number): number {
+  return byte >= cutoff(db) ? byte : 0;
+}
+
+/** Bloques [primero, último] inclusivos: el actual y dos vecinos a cada lado; null si no hay datos. */
+export function focusRange(frame: number, frames: number): [number, number] | null {
+  if (frames <= 0) return null;
+  const last = Math.ceil(frames / 4800) - 1;
+  const c = Math.min(last, Math.max(0, Math.floor(frame / 4800)));
+  return [Math.max(0, c - 2), Math.min(last, c + 2)];
+}
