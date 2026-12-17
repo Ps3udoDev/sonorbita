@@ -31,7 +31,7 @@ export function createController(api: Api, changed: () => void) {
       c.error = null;
       changed();
       try {
-        const info = await api.open_wav();
+        const info = await api.open_audio();
         if (!info) return; // cancelled: keep what was there
         epoch++;
         // The new session is already installed natively: never keep showing the old one.

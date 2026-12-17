@@ -16,7 +16,7 @@ document.body.innerHTML = `
       <img class="simbolo" src="${simbolo}" alt="Sonórbita" width="32" height="32" />
     </header>
     <section class="controles">
-      <button type="button" id="abrir" class="primario">Abrir WAV</button>
+      <button type="button" id="abrir" class="primario">Abrir audio</button>
       <button type="button" id="tocar" disabled>Reproducir</button>
       <button type="button" id="parar" disabled>Detener</button>
     </section>
@@ -82,7 +82,7 @@ function render() {
   tocar.classList.toggle("primario", !!data && !playing);
   parar.disabled = !playing;
   $("nombre").textContent = data
-    ? `${data.info.name} · ${fmt(data.info.frames)} · WAV PCM 16 bits · estéreo · 48 kHz`
+    ? `${data.info.name} · ${fmt(data.info.frames)} · ${data.info.source.format === "mp3" ? "MP3" : "WAV PCM 16 bits"} · estéreo · ${data.info.source.rate / 1000} kHz`
     : "";
   $("aviso").textContent = data?.info.trimmed ? "Vista previa de los primeros 30 s" : "";
   $("tiempo").textContent = fmt(state?.frame ?? 0);

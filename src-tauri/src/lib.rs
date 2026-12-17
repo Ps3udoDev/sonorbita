@@ -14,7 +14,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(std::sync::Mutex::new(session::Session::default()))
         .invoke_handler(tauri::generate_handler![
-            commands::open_wav,
+            commands::open_audio,
             commands::get_volume,
             commands::get_left,
             commands::play,

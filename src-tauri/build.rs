@@ -1,6 +1,6 @@
 fn main() {
     let commands = &[
-        "open_wav",
+        "open_audio",
         "get_volume",
         "get_left",
         "play",

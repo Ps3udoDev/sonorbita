@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Api, State } from "./api";
+import type { Api, Info, State } from "./api";
 import { createController, outputFailed } from "./controller";
+
+const SRC: Info["source"] = { format: "wavPcm16", rate: 48000, channels: 2, saturated: 0, gapless: null };
 
 function fakeApi(): Api {
   let run = 0;
@@ -8,7 +10,7 @@ function fakeApi(): Api {
     id: 1, run, frame, estimated: false, phase, underruns: 0, message: null,
   });
   return {
-    open_wav: async () => ({ id: 1, name: "a.wav", frames: 48000, trimmed: false, available: true }),
+    open_audio: async () => ({ id: 1, name: "a.wav", frames: 48000, trimmed: false, available: true, source: SRC }),
     get_volume: async () => new ArrayBuffer(16320),
     get_left: async () => new ArrayBuffer(96000),
     play: async () => { run++; return st("playing", 0); },
@@ -60,11 +62,11 @@ describe("controller", () => {
     const a = fakeApi();
     const c = createController(a, () => {});
     await c.open();
-    a.open_wav = async () => { throw { code: "wav", message: "Este archivo es mono." }; };
+    a.open_audio = async () => { throw { code: "wav", message: "Este archivo es mono." }; };
     await c.open();
     expect(c.data).not.toBeNull();
     expect(c.error).toBe("Este archivo es mono.");
-    a.open_wav = async () => null;
+    a.open_audio = async () => null;
     await c.open();
     expect(c.data).not.toBeNull();
   });
@@ -76,7 +78,7 @@ describe("controller", () => {
     const late = Promise.withResolvers<State>();
     a.play = () => late.promise;
     const p = c.play();
-    a.open_wav = async () => ({ id: 2, name: "b.wav", frames: 48000, trimmed: false, available: true });
+    a.open_audio = async () => ({ id: 2, name: "b.wav", frames: 48000, trimmed: false, available: true, source: SRC });
     await c.open();
     late.resolve({ id: 1, run: 1, frame: 5, estimated: false, phase: "playing", underruns: 0, message: null });
     await p;
