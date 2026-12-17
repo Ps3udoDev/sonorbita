@@ -69,9 +69,9 @@ void main() {
   gl_Position = drop ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 const PT_FRAG = `
-uniform float uAlpha; varying vec3 vCol;
+uniform float uMix; uniform vec3 uBg; varying vec3 vCol;
 void main() {
-  gl_FragColor = vec4(vCol, uAlpha);
+  gl_FragColor = vec4(mix(uBg, vCol, uMix), 1.0);
   #include <colorspace_fragment>
 }`;
 
@@ -150,13 +150,16 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const playPlane = new THREE.Group();
   playPlane.add(new THREE.Mesh(
     geo(new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0)),
-    mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })),
+    mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })),
   ));
   const border = new THREE.LineLoop(
     geo(new THREE.BufferGeometry().setFromPoints([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(x, y, 0)))),
     mat(new THREE.LineBasicMaterial({ color: NOCHE })),
   );
   playPlane.add(border);
+  const edge = new THREE.LineLoop(border.geometry, mat(new THREE.LineBasicMaterial({ color: MELOCOTON }))); // contorno naranja sobre borde Noche
+  border.scale.set(1.01, 1.01, 1);
+  playPlane.add(edge);
   vol.add(playPlane);
   const volData = new THREE.Group();
   vol.add(volData);
@@ -233,7 +236,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       }
     };
     const box = geo(new THREE.BoxGeometry(2, 1, 1).translate(0, 0.5, 0.5));
-    band3.add(new THREE.Mesh(box, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide }))));
+    band3.add(new THREE.Mesh(box, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide }))));
     outline(band3, geo(new THREE.EdgesGeometry(box)), 1.01);
     volData.add(band3);
     const rect = geo(new THREE.PlaneGeometry(1, 1).translate(0.5, 0.5, 0));
@@ -376,8 +379,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       g.setAttribute("aInfo", new THREE.BufferAttribute(info, 2));
       const pass = (p: number, alpha: number, depth: boolean) => {
         const m = mat(new THREE.ShaderMaterial({
-          vertexShader: PT_VERT, fragmentShader: PT_FRAG, transparent: true, depthWrite: depth,
-          uniforms: { ...U, uPass: { value: p }, uAlpha: { value: alpha }, uSize: { value: 3 * renderer.getPixelRatio() } },
+          vertexShader: PT_VERT, fragmentShader: PT_FRAG, transparent: true, blending: THREE.NoBlending, depthWrite: depth,
+          uniforms: { ...U, uPass: { value: p }, uMix: { value: alpha }, uBg: { value: new THREE.Color(NOCHE) }, uSize: { value: 3 * renderer.getPixelRatio() } },
         }), res);
         const o = new THREE.Points(g, m);
         o.renderOrder = p === 1 ? 0 : 1; // primero el contexto, luego los puntos activos con profundidad

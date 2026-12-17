@@ -5,6 +5,7 @@ import { api } from "./api";
 import { createController, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
+import { createSpectrum } from "./spectrum";
 import { cutoff } from "./viewSettings";
 
 document.body.innerHTML = `
@@ -101,25 +102,21 @@ try {
 }
 
 // Filtro y enfoque: solo cambian el dibujo; nunca tocan PCM, posición ni ejecución.
-let enfoque = false, maxByte = 255;
+let maxByte = 255;
 const nivel = $<HTMLInputElement>("nivel");
-function applySpectrum() {
-  const db = Number(nivel.value);
+const spectrum = createSpectrum((db, enfoque) => {
+  nivel.value = String(db);
   scene?.setSpectrum(db, enfoque);
   $("nivel-valor").textContent = `${db} dB`.replace("-", "−");
   $("enfoque").setAttribute("aria-pressed", String(enfoque));
   $("sin-puntos").hidden = !controller.data || cutoff(db) <= maxByte;
   const on = enfoque && (controller.state?.phase === "playing" || (controller.state?.frame ?? 0) > 0);
   $("estado-enfoque").textContent = on ? "Enfoque activo: 5 intervalos de 0,1 s" : "";
-}
-function resetSpectrum() {
-  nivel.value = "-60";
-  enfoque = false;
-  applySpectrum();
-}
-nivel.oninput = applySpectrum;
+});
+const resetSpectrum = () => spectrum.reset();
+nivel.oninput = () => spectrum.setDb(Number(nivel.value));
 $("todo").onclick = resetSpectrum;
-$("enfoque").onclick = () => { enfoque = !enfoque; applySpectrum(); };
+$("enfoque").onclick = () => spectrum.toggleFocus();
 
 function setView(mode: Mode) {
   scene?.view(mode);
@@ -138,6 +135,7 @@ $("reset").onclick = () => scene?.reset();
 function onKey(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target as HTMLElement;
+  if (t.closest("input, select, textarea")) return; // el deslizador conserva sus flechas
   if (e.key === " ") {
     if (e.repeat) return e.preventDefault();
     if (t.closest("button, a, input, select, textarea, summary")) return;
@@ -173,7 +171,7 @@ function animationLoop(now: number) {
       resetSpectrum();
     }
   }
-  if (enfoque) applySpectrum(); // la leyenda sigue al estado de reproducción
+  if (spectrum.state.focus) spectrum.setDb(spectrum.state.db); // la leyenda sigue al estado de reproducción
   scene?.draw(controller.state);
   raf = requestAnimationFrame(animationLoop);
 }
