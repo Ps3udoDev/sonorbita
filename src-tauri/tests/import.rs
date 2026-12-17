@@ -108,6 +108,15 @@ fn extension_y_contenido() {
     common::with_file(b"OggS\0\0\0\0\0\0\0\0\0\0", |p| {
         assert!(matches!(read_audio(p), Err(ImportError::Unknown)))
     });
+    // AAC ADTS no es MPEG-1 Layer III, tampoco tras una etiqueta ID3.
+    let adts = [0xFF, 0xF1, 0x50, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut id3_adts = b"ID3\x04\x00\x00\x00\x00\x00\x00".to_vec();
+    id3_adts.extend(adts);
+    for b in [adts.to_vec(), id3_adts] {
+        common::with_ext(&b, "mp3", |p| {
+            assert!(matches!(read_audio(p), Err(ImportError::Unknown)))
+        });
+    }
 }
 
 #[test]

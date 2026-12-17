@@ -194,7 +194,7 @@ pub(crate) fn open_local(path: &Path) -> Result<(File, u64), ImportError> {
 fn detect(h: &[u8]) -> Option<SourceFormat> {
     if h.len() >= 12 && &h[..4] == b"RIFF" && &h[8..12] == b"WAVE" {
         Some(SourceFormat::WavPcm16)
-    } else if h.starts_with(b"ID3") || matches!(h, [0xFF, b, ..] if b & 0xE0 == 0xE0) {
+    } else if h.starts_with(b"ID3") || matches!(h, [0xFF, b, ..] if b & 0xFE == 0xFA) {
         Some(SourceFormat::Mp3)
     } else {
         None
@@ -218,8 +218,7 @@ pub fn read_audio(path: &Path) -> Result<Preview, ImportError> {
     match (detect(&head), expected) {
         (Some(found), Some(e)) if found != e => Err(ImportError::Mismatch),
         (Some(SourceFormat::WavPcm16), _) => wav::decode(file, len),
-        // shortcut: el MP3 se detecta pero aún no se decodifica; B3 sustituye esta rama.
-        (Some(SourceFormat::Mp3), _) => Err(ImportError::Decode),
+        (Some(SourceFormat::Mp3), _) => crate::mp3::decode(file),
         (None, _) => Err(ImportError::Unknown),
     }
 }

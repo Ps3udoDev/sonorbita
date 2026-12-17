@@ -3,6 +3,7 @@ pub mod clock;
 pub mod commands;
 pub mod convert;
 pub mod import;
+pub mod mp3;
 pub mod player;
 pub mod session;
 pub mod wav;
