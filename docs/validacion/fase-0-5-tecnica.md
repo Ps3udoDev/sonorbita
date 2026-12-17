@@ -125,20 +125,18 @@ Después, repetir con `$env:VITE_METRICS = $null` para dejar el exe ordinario co
 
 ### 5.3 Veredicto B
 
-Todas las filas de 5.3: revisión `aae8112`, equipo Ryzen 7 5800H / RTX 3050 Ti, GPU de WebView2, salida y modo de reloj pendientes; archivo de ensayo: `calibracion.wav` (WAV 48), `patron-44100.wav` (WAV 44,1) y `patron-44100-cbr-xing.mp3` (MP3), todos sintéticos; veredicto de cada fila: pendiente. Evidencia: pendiente salvo la anotada.
-
 Aplicar `summarize(loadMs, intervalsMs, offsetsMs)` de `src/metrics.ts` por entrada con cinco cargas, todos los intervalos activos y treinta desfases. Hoy no hay ninguna muestra: todos los indicadores quedan pendientes.
 
-| Medida | Criterio de cierre | Observado |
-|---|---|---|
-| WAV 48 del patrón: mediana de cinco aperturas (confirmar selector → primer cuadro) | ≤ 2 000 ms; PCM y matriz idénticos | pendiente (backend solo: 52 ms, §4.3) |
-| WAV 44,1: ídem | ≤ 3 000 ms (provisional) | pendiente (backend solo: 83 ms) |
-| MP3: ídem | ≤ 3 000 ms (provisional) | pendiente (backend solo: 79 ms) |
-| Ráfagas MP3 con referencia fiable | Cada centro ≤ 10 ms de su referencia | §3.1: cumple con Xing (≤ 1 trama); `raw` sin referencia fiable. Cálculo automático, no medición en ventana |
-| Memoria máxima conjunta (app + procesos WebView2) | Sin crecimiento acumulativo | pendiente |
-| Órbita (intervalos de órbita activa, diez alternancias de A4) | ≥ 95 % de intervalos ≤ 33,4 ms | pendiente |
-| Audio y pantalla: salida cableada, captura externa de audio y pantalla ≥ 60 fps, tres pasadas de diez ráfagas por entrada, centros de §3.1; interrupciones en la captura externa aunque el contador interno marque cero | Cero interrupciones y p95 absoluto ≤ 50 ms; pendiente si la incertidumbre cruza el límite | pendiente (no inferir sincronía del video original a 30 fps) |
-| Diez alternancias | Una sesión y un ciclo; geometrías y texturas estables; memoria sin crecimiento | pendiente |
+| Medida | Criterio de cierre | Revisión | Equipo | GPU de WebView2 | Salida | Modo de reloj | Archivo de ensayo | Observado | Evidencia | Veredicto |
+|---|---|---|---|---|---|---|---|---|---|---|
+| WAV 48 del patrón: mediana de cinco aperturas (confirmar selector → primer cuadro) | ≤ 2 000 ms; PCM y matriz idénticos | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` | pendiente (backend solo: 52 ms, §4.3) | pendiente | pendiente |
+| WAV 44,1: ídem | ≤ 3 000 ms (provisional) | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `patron-44100.wav` | pendiente (backend solo: 83 ms) | pendiente | pendiente |
+| MP3: ídem | ≤ 3 000 ms (provisional) | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `patron-44100-cbr-xing.mp3` y variantes sintéticas de §3.1 | pendiente (backend solo: 79 ms) | pendiente | pendiente |
+| Ráfagas MP3 con referencia fiable | Cada centro ≤ 10 ms de su referencia | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `patron-44100-cbr-xing.mp3` y variantes sintéticas de §3.1 | §3.1: cumple con Xing (≤ 1 trama); `raw` sin referencia fiable. Cálculo automático, no medición en ventana | pendiente | pendiente |
+| Memoria máxima conjunta (app + procesos WebView2) | Sin crecimiento acumulativo | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav`, `patron-44100.wav`, `patron-44100-cbr-xing.mp3` (sintéticos) | pendiente | pendiente | pendiente |
+| Órbita (intervalos de órbita activa, diez alternancias de A4) | ≥ 95 % de intervalos ≤ 33,4 ms | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav`, `patron-44100.wav`, `patron-44100-cbr-xing.mp3` (sintéticos) | pendiente | pendiente | pendiente |
+| Audio y pantalla: salida cableada, captura externa de audio y pantalla ≥ 60 fps, tres pasadas de diez ráfagas por entrada, centros de §3.1; interrupciones en la captura externa aunque el contador interno marque cero | Cero interrupciones y p95 absoluto ≤ 50 ms; pendiente si la incertidumbre cruza el límite | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav`, `patron-44100.wav`, `patron-44100-cbr-xing.mp3` (sintéticos) | pendiente (no inferir sincronía del video original a 30 fps) | pendiente | pendiente |
+| Diez alternancias | Una sesión y un ciclo; geometrías y texturas estables; memoria sin crecimiento | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav`, `patron-44100.wav`, `patron-44100-cbr-xing.mp3` (sintéticos) | pendiente | pendiente | pendiente |
 
 ### 5.4 Veredicto C
 
