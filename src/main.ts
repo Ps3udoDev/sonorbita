@@ -1,7 +1,7 @@
 import "./style.css";
 import firma from "../docs/brand/sonorbita-inverso.svg?url";
 import simbolo from "../docs/brand/simbolo-inverso.svg?url";
-import { api } from "./api";
+import { api, type State } from "./api";
 import { createController, describeSource, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
@@ -97,7 +97,9 @@ function render() {
   $("error").textContent = error ?? state?.message ?? "";
 }
 
-const controller = createController(api, render);
+// Solo con VITE_METRICS: último sondeo aceptado, para asociarlo por identidad al dibujo.
+let lastPoll: { s: State; asked: number; received: number } | null = null;
+const controller = createController(api, render, import.meta.env.VITE_METRICS === "1" ? (s, asked, received) => (lastPoll = { s, asked, received }) : undefined);
 abrir.onclick = () => void controller.open();
 tocar.onclick = () => void controller.play();
 parar.onclick = () => void controller.stop();
@@ -226,6 +228,21 @@ function animationLoop(now: number) {
   // Una sola presentación por cuadro, tras sustituir archivo y ajustes: contador, barra, intervalos y escena.
   const p = controller.presentation(spectrum.state.focus);
   scene?.draw(p);
+  if (panel && p && p.kind !== "ready") {
+    const s = controller.state;
+    const polled = lastPoll && lastPoll.s === s ? lastPoll : null; // sin coincidencia no se hereda nada
+    const manual = p.kind === "inspection";
+    if (manual || s)
+      panel.record({
+        id: controller.data!.info.id,
+        run: s && s.id === controller.data!.info.id ? s.run : 0,
+        frame: p.frame,
+        clock: manual ? "manual" : s!.estimated ? "estimated" : "device",
+        asked: manual ? null : polled?.asked ?? null,
+        received: manual ? null : polled?.received ?? null,
+        drawn: performance.now(), // envío al renderizador, no presentación física
+      });
+  }
   put("tiempo", p ? `${formatFrame(p.frame)} / ${formatFrame(p.frames)}` : "—");
   put("progreso", controller.busy ? null : p ? p.frame / p.frames : 0); // indeterminada mientras se prepara
   // Un solo hueco: barra de inspección en reposo; progreso de lectura al sonar, preparar, sin datos o sin WebGL.

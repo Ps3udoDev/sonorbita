@@ -23,7 +23,7 @@ export function describeSource(info: Info): string {
   return `${head} · estéreo · ${khz}${rate === 48000 ? "" : " → reproducción a 48 kHz"}`;
 }
 
-export function createController(api: Api, changed: () => void) {
+export function createController(api: Api, changed: () => void, onPoll?: (s: State, asked: number, received: number) => void) {
   let epoch = 0; // bumped on open/play/stop: any in-flight status older than this is discarded
   let polling = false;
   let lastPoll = -Infinity;
@@ -145,9 +145,12 @@ export function createController(api: Api, changed: () => void) {
       const prev = c.state;
       const run = prev.run;
       try {
+        const asked = performance.now();
         const s = await api.status(id, run);
+        const received = performance.now();
         if (mine === epoch && s.id === id && s.run === run) {
           c.state = s;
+          onPoll?.(s, asked, received);
           changed();
         }
       } catch (e) {

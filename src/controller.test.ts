@@ -24,7 +24,8 @@ describe("controller", () => {
     const a = fakeApi();
     const delayed = Promise.withResolvers<State>();
     a.status = () => delayed.promise;
-    const c = createController(a, () => {});
+    const onPoll = vi.fn();
+    const c = createController(a, () => {}, onPoll);
     await c.open();
     await c.play();
     const old = c.state!;
@@ -35,6 +36,19 @@ describe("controller", () => {
     await pending;
     expect(c.state?.run).toBe(2);
     expect(c.state?.frame).toBe(0);
+    expect(onPoll).not.toHaveBeenCalled();
+  });
+
+  it("avisa de un sondeo aceptado con sus tiempos", async () => {
+    const onPoll = vi.fn();
+    const c = createController(fakeApi(), () => {}, onPoll);
+    await c.open();
+    await c.play();
+    await c.poll(100);
+    expect(onPoll).toHaveBeenCalledTimes(1);
+    const [s, asked, received] = onPoll.mock.calls[0];
+    expect(s).toBe(c.state);
+    expect(received).toBeGreaterThanOrEqual(asked);
   });
 
   it("limita_consultas", async () => {

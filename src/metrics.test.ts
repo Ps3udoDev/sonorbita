@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest'
-import { createIntervals, summarize } from './metrics'
+import { createIntervals, createTrace, summarize, syncVerdict } from './metrics'
 
 describe('summarize', () => {
   const offsets = [...Array(28).fill(0), -50, 90]
@@ -35,5 +35,37 @@ describe("createIntervals", () => {
     m.start()
     m.frame(950)
     expect(m.stop()).toEqual([])
+  })
+})
+
+describe('createTrace', () => {
+  const row = (frame: number) => ({ id: 2, run: 3, frame, clock: 'device' as const, asked: 1, received: 2, drawn: frame + 3 })
+
+  it('conserva la pasada hasta detener y reinicia sin historial', () => {
+    const t = createTrace(2)
+    t.append(row(0))
+    t.start()
+    ;[1, 2, 3].forEach((f) => t.append(row(f)))
+    expect(t.overflowed()).toBe(true)
+    expect(t.stop().map((s) => s.frame)).toEqual([2, 3])
+    t.start()
+    expect(t.overflowed()).toBe(false)
+    expect(t.stop()).toEqual([])
+    expect([syncVerdict(45, 5), syncVerdict(50, 5), syncVerdict(56, 5)]).toEqual(['pass', 'pending', 'fail'])
+  })
+
+  it('cabe una pasada de 30 s a 500 cuadros/s y no registra detenida', () => {
+    const t = createTrace()
+    t.append(row(0))
+    t.start()
+    for (let i = 0; i < 15000; i++) t.append(row(i))
+    expect(t.overflowed()).toBe(false)
+    expect(t.stop()).toHaveLength(15000)
+    t.append(row(1))
+    expect(t.stop()).toEqual([])
+  })
+
+  it('syncVerdict da pending con entrada inválida', () => {
+    expect([syncVerdict(NaN, 1), syncVerdict(10, -1), syncVerdict(10, Infinity)]).toEqual(['pending', 'pending', 'pending'])
   })
 })
