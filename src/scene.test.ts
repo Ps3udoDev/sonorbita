@@ -26,4 +26,10 @@ describe("activateControls", () => {
     expect(on()).toEqual([true, false]);
     expect(reset).not.toHaveBeenCalled();
   });
+
+  it("el estado inicial (controles recién creados, ambos activos) queda en [true,false]", () => {
+    const volume = { enabled: true }, trace = { enabled: true };
+    activateControls("volume", { volume, trace });
+    expect([volume.enabled, trace.enabled]).toEqual([true, false]);
+  });
 });

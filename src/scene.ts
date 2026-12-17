@@ -65,57 +65,36 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   let mode: Mode = "volume";
   let w = 1, h = 1;
 
-  function label(text: string, parent: THREE.Object3D, res: Res[], pos: THREE.Vector3, size = 0.09, cx = 0.5, color = NIEBLA) {
-    const c = document.createElement("canvas");
-    const g = c.getContext("2d")!;
-    const font = '500 32px "IBM Plex Mono", Consolas, monospace';
-    g.font = font;
-    c.width = Math.ceil(g.measureText(text).width) + 8;
-    c.height = 44;
-    g.font = font;
-    g.fillStyle = "#" + new THREE.Color(color).getHexString();
-    g.textBaseline = "middle";
-    g.fillText(text, 4, 22);
-    const map = new THREE.CanvasTexture(c);
-    map.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.SpriteMaterial({ map, depthTest: false, transparent: true });
-    const s = new THREE.Sprite(mat);
-    s.center.set(cx, 0.5);
-    s.scale.set((c.width / c.height) * size, size, 1);
-    s.position.copy(pos);
-    s.renderOrder = 10;
-    parent.add(s);
-    res.push(map, mat);
-    return s;
-  }
   // Marcas en coordenadas de pantalla (HTML, ≥ 13 px): se proyectan cada cuadro y nunca se invierten al girar.
-  type Mark = { el: HTMLElement; parent: THREE.Object3D; pos: THREE.Vector3; mode: Mode; essential: boolean; ax: number; file: boolean; len: number };
+  type Mark = { el: HTMLElement; parent: THREE.Object3D; pos: THREE.Vector3; mode: Mode; essential: boolean; ax: number; file: boolean; len: number; at?: { row: number; fx: number; dx: number; y: number } };
   let marks: Mark[] = [];
-  const mark = (text: string, parent: THREE.Object3D, pos: THREE.Vector3, mode: Mode, essential: boolean, ax = 0.5, file = false) => {
+  const mark = (text: string, parent: THREE.Object3D, pos: THREE.Vector3, mode: Mode, essential: boolean, ax = 0.5, file = false, at?: Mark["at"]) => {
     const el = document.createElement("span");
     el.className = "marca";
     el.textContent = text;
     el.hidden = true;
     overlay?.appendChild(el);
-    marks.push({ el, parent, pos, mode, essential, ax, file, len: text.length });
+    marks.push({ el, parent, pos, mode, essential, ax, file, len: text.length, at });
   };
   const guide = overlay?.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
   const GUIDE: Record<Mode, string> = {
     volume: "Inicio: 0 s. El tiempo avanza hacia el fondo · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
-    trace: "Ejes fijos del modelo: las marcas siguen siendo legibles al girar",
-    planes: "",
+    trace: "Muestra solo el canal izquierdo: x = L[n], y = L[n−d], z = L[n−2d]. El origen es el silencio; el tiempo avanza a lo largo del trazo hasta la punta naranja",
+    planes: "Arriba: frecuencia (graves abajo, agudos arriba). Abajo: balance (Izquierda/Derecha). El tiempo avanza hacia la derecha",
   };
   if (guide) guide.textContent = GUIDE.volume;
-  function placeMarks(cam: THREE.Camera) {
+  function placeMarks(camV: THREE.Camera) {
     const placed: Array<[number, number, number, number]> = [];
     const v = new THREE.Vector3();
     for (const essential of [true, false])
       for (const m of marks) {
         if (m.essential !== essential) continue;
-        const ok = m.mode === mode && (v.copy(m.pos), m.parent.localToWorld(v), v.project(cam), v.z < 1);
+        const cam = m.at ? cams[m.at.row] : camV;
+        const hh = m.at ? h / 2 : h, off = m.at ? m.at.row * hh : 0; // filas 2D: mitades de la ventana
+        const ok = m.mode === mode && (v.copy(m.pos), m.parent.localToWorld(v), v.project(cam), v.z < 1 && Math.abs(v.x) <= 1.02 && Math.abs(v.y) <= 1.02);
         let hide = !ok;
         if (ok) {
-          const bw = m.len * 8.5 + 6, bh = 18, x = ((v.x + 1) / 2) * w, y = ((1 - v.y) / 2) * h;
+          const bw = m.len * 8.5 + 6, bh = 18, x = ((v.x + 1) / 2) * w, y = off + ((1 - v.y) / 2) * hh;
           const r: [number, number, number, number] = [x - bw * m.ax, y - bh / 2, x - bw * m.ax + bw, y + bh / 2];
           // las marcas intermedias ceden si se cruzan con otra ya colocada
           hide = !essential && placed.some((p) => r[0] < p[2] && r[2] > p[0] && r[1] < p[3] && r[3] > p[1]);
@@ -164,8 +143,6 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const cams = ROW_Y.map(() => new THREE.OrthographicCamera(0, 1, 1, 0, 0.1, 10));
   cams.forEach((c) => c.position.z = 5);
   let qw = 1; // ancho del cuadro en unidades de mundo, según la proporción de la ventana
-  const anchors: Array<{ o: THREE.Object3D; fx: number; dx: number; y: number }> = [];
-  const place = (o: THREE.Object3D, fx: number, dx: number, y: number) => anchors.push({ o, fx, dx, y });
   const cursors = ROW_Y.map((yo) => {
     const g = new THREE.Group();
     const bar = (cw: number, color: number, z: number) => {
@@ -179,15 +156,14 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     return g;
   });
   const yFor = (row: number, y: number) => ROW_Y[row] + y;
-  label("Frecuencia × tiempo", scenePl, fixed, new THREE.Vector3(), 0.07, 0); place(scenePl.children.at(-1)!, 0, 0, yFor(0, 1.08));
-  label("Balance × tiempo", scenePl, fixed, new THREE.Vector3(), 0.07, 0); place(scenePl.children.at(-1)!, 0, 0, yFor(1, 1.08));
-  for (let i = 0; i <= 3; i++) {
-    label(formatHz(i / 3), scenePl, fixed, new THREE.Vector3(), 0.06, 1); place(scenePl.children.at(-1)!, 0, -0.03, yFor(0, i / 3));
-  }
-  [["Izquierda", 0.5 / SIDES], ["Centro", 0.5], ["Derecha", 1 - 0.5 / SIDES]].forEach(([t, y]) => {
-    label(t as string, scenePl, fixed, new THREE.Vector3(), 0.06, 1); place(scenePl.children.at(-1)!, 0, -0.03, yFor(1, y as number));
-  });
-  label("Tiempo (s)", scenePl, fixed, new THREE.Vector3(), 0.07, 0.5); place(scenePl.children.at(-1)!, 0.5, 0, yFor(1, -0.2));
+  const mark2d = (t: string, row: number, fx: number, dx: number, y: number, ax: number, essential: boolean, file = false) =>
+    mark(t, scenePl, new THREE.Vector3(), "planes", essential, ax, file, { row, fx, dx, y });
+  mark2d("Frecuencia × tiempo", 0, 0, 0, yFor(0, 1.08), 0, true);
+  mark2d("Balance × tiempo", 1, 0, 0, yFor(1, 1.08), 0, true);
+  for (let i = 0; i <= 3; i++) mark2d(formatHz(i / 3), 0, 0, -0.03, yFor(0, i / 3), 1, i % 3 === 0);
+  [["Izquierda", 0.5 / SIDES], ["Centro", 0.5], ["Derecha", 1 - 0.5 / SIDES]].forEach(([t, y]) =>
+    mark2d(t as string, 1, 0, -0.03, yFor(1, y as number), 1, t !== "Centro"));
+  mark2d("Tiempo (s)", 1, 0.5, 0, yFor(1, -0.2), 0.5, false);
 
   // ---- Microscopio ----
   const sceneTr = new THREE.Scene();
@@ -231,6 +207,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     c.rotateSpeed = 3;
     c.keys = ["", "", ""]; // sin A/S/D de TrackballControls: el teclado lo gestiona key()
   }
+  activateControls(mode, controls); // solo el modo activo recibe el ratón desde el arranque
   type Spatial = "volume" | "trace";
   const SPATIAL: Spatial[] = ["volume", "trace"];
   // Radios de la caja envolvente centrada en el origen: volumen 2×1×3, cubo del microscopio 2×2×2.
@@ -261,7 +238,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       c.left = -0.32; c.right = ww - 0.32; c.top = ROW_Y[i] + 1.2; c.bottom = ROW_Y[i] - 0.3;
       c.updateProjectionMatrix();
     });
-    for (const a of anchors) a.o.position.set(a.fx * qw + a.dx, a.y, 0.3);
+    for (const m of marks) if (m.at) m.pos.set(m.at.fx * qw + m.at.dx, m.at.y, 0.3);
     for (const q of quads) q.scale.x = qw;
   }
   const quads: THREE.Mesh[] = [];
@@ -293,7 +270,6 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       for (const f of fileObjs) f.parent.remove(f.o);
       fileObjs = []; quads.length = 0;
       marks = marks.filter((m) => !m.file || (m.el.remove(), false));
-      for (let i = anchors.length - 1; i >= 0; i--) if (anchors[i].o.userData.file) anchors.splice(i, 1);
       const res: Res[] = [];
       const add = (parent: THREE.Object3D, o: THREE.Object3D) => (parent.add(o), fileObjs.push({ parent, o }), o);
       data = d;
@@ -329,10 +305,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
         add(scenePl, q);
         const span = Math.min(1, dur / (blocks * 0.1));
         for (const [t, fx] of [["0 s", 0], [durTxt, span]] as const) {
-          const s = label(t, scenePl, res, new THREE.Vector3(), 0.06, 0.5);
-          s.userData.file = true;
-          fileObjs.push({ parent: scenePl, o: s });
-          place(s, fx, 0, ROW_Y[i] - 0.08);
+          mark2d(t, i, fx, 0, ROW_Y[i] - 0.08, 0.5, true, true);
         }
       });
       file = replaceResources(file, res);
@@ -351,7 +324,6 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       const dur = Math.max(frames / RATE, 1e-3);
       renderer.setScissorTest(true);
       if (mode === "planes") {
-        placeMarks(cameras.volume); // oculta las marcas espaciales
         const blocks = data ? Math.floor(data.volume.length / (BANDS * SIDES)) : 1;
         const x = Math.min(1, frame / RATE / (blocks * 0.1)) * qw;
         cursors.forEach((c) => (c.position.x = x));
@@ -361,6 +333,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
           renderer.setScissor(r[0], r[1], w, h / 2);
           renderer.render(scenePl, c);
         });
+        placeMarks(cameras.volume); // las marcas 2D usan su cámara de fila
         return;
       }
       renderer.setViewport(0, 0, w, h);
