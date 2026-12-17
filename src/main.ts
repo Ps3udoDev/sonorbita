@@ -82,7 +82,7 @@ function render() {
   tocar.classList.toggle("primario", !!data && !playing);
   parar.disabled = !playing;
   $("nombre").textContent = $("nombre").title = data ? data.info.name : "";
-  $("aviso").textContent = data
+  $("aviso").title = $("aviso").textContent = data
     ? [
         describeSource(data.info),
         data.info.trimmed ? "primeros 30 s" : formatFrame(data.info.frames),
@@ -219,7 +219,7 @@ function animationLoop(now: number) {
   // Una sola presentación por cuadro, tras sustituir archivo y ajustes: contador, barra, intervalos y escena.
   const p = controller.presentation(spectrum.state.focus);
   scene?.draw(p);
-  put("tiempo", p ? formatFrame(p.frame) : "—");
+  put("tiempo", p ? `${formatFrame(p.frame)} / ${formatFrame(p.frames)}` : "—");
   put("progreso", controller.busy ? null : p ? p.frame / p.frames : 0); // indeterminada mientras se prepara
   // Un solo hueco: barra de inspección en reposo; progreso de lectura al sonar, preparar, sin datos o sin WebGL.
   const inspecting = !!p && !!scene && controller.canInspect();
@@ -229,7 +229,10 @@ function animationLoop(now: number) {
     $("progreso").hidden = inspecting;
   }
   if (inspecting) refocus = false;
-  if (refocus && !parar.disabled) (parar.focus(), (refocus = false)); // el foco no cae al cuerpo al ocultarse la barra
+  if (refocus && !parar.disabled) {
+    parar.focus(); // el foco no cae al cuerpo al ocultarse la barra
+    refocus = false;
+  }
   if (p && inspecting) {
     const v = String(p.frame);
     if (inspeccion.value !== v) inspeccion.value = v; // también deshace un paso nativo

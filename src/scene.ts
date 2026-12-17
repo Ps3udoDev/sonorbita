@@ -123,7 +123,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement, gu
   const ownGuide = !guide && !!overlay; // sin fila propia, la guía vive en la capa de marcas
   if (ownGuide) guide = overlay!.appendChild(Object.assign(document.createElement("p"), { className: "guia" }));
   const GUIDE: Record<Mode, string> = {
-    volume: "Origen: 0 s; el tiempo avanza hacia el fondo, hasta el final del clip · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
+    volume: "El tiempo va del origen (0 s) al extremo marcado como final · Graves abajo, agudos arriba · Izquierda y Derecha son los canales del audio, no de la pantalla",
     trace: "Canal izquierdo: x = L[n], y = L[n−d], z = L[n−2d], con el retardo d y la persistencia elegidos. El origen es el silencio; el tiempo avanza a lo largo del trazo hasta la punta naranja",
     planes: "Arriba: eje Frecuencia (graves abajo, agudos arriba). Abajo: eje Balance (Izquierda/Derecha). El tiempo avanza hacia la derecha",
   };
