@@ -81,23 +81,45 @@ impl Drop for Temporal {
     }
 }
 
-fn temporal() -> Temporal {
+fn temporal(ext: &str) -> Temporal {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    Temporal(std::env::temp_dir().join(format!("sonorbita-{}-{}.wav", std::process::id(), n)))
+    Temporal(std::env::temp_dir().join(format!("sonorbita-{}-{}.{ext}", std::process::id(), n)))
 }
 
 /// Escribe `bytes` en un archivo temporal único, ejecuta `test` y lo borra aunque falle.
 pub fn with_file(bytes: &[u8], test: impl FnOnce(&std::path::Path)) {
-    let t = temporal();
+    with_ext(bytes, "wav", test);
+}
+
+/// Como `with_file`, con la extensión indicada.
+pub fn with_ext(bytes: &[u8], ext: &str, test: impl FnOnce(&std::path::Path)) {
+    let t = temporal(ext);
     std::fs::write(&t.0, bytes).unwrap();
     test(&t.0);
 }
 
+/// WAV PCM16 estéreo a `rate`, con `pcm` intercalado L,R.
+pub fn wav_at(rate: u32, pcm: &[i16]) -> Vec<u8> {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: rate,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut cur = std::io::Cursor::new(Vec::new());
+    let mut w = hound::WavWriter::new(&mut cur, spec).unwrap();
+    for &s in pcm {
+        w.write_sample(s).unwrap();
+    }
+    w.finalize().unwrap();
+    cur.into_inner()
+}
+
 /// Como `with_file`, pero con un archivo disperso de `len` bytes (sin escribirlos).
 pub fn with_sparse_file(len: u64, test: impl FnOnce(&std::path::Path)) {
-    let t = temporal();
+    let t = temporal("wav");
     std::fs::File::create(&t.0).unwrap().set_len(len).unwrap();
     test(&t.0);
 }

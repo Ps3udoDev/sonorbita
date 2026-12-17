@@ -44,10 +44,19 @@ fn rechaza_sufijo_truncado() {
 #[test]
 fn formatos_excluidos() {
     use hound::{SampleFormat::*, WavSpec, WavWriter};
-    for (channels, sample_rate, bits, sample_format) in [
-        (1, 48_000, 16, Int),
-        (2, 44_100, 16, Int),
-        (2, 48_000, 32, Float),
+    use sonorbita_lib::import::{ImportError, read_audio};
+    for (channels, sample_rate, bits, sample_format, texto) in [
+        (1, 44_100, 16, Int, "mono PCM de 16 bits a 44,1 kHz"),
+        (1, 48_000, 16, Int, "mono PCM de 16 bits a 48 kHz"),
+        (2, 32_000, 16, Int, "estéreo PCM de 16 bits a 32 kHz"),
+        (
+            2,
+            48_000,
+            32,
+            Float,
+            "estéreo de coma flotante de 32 bits a 48 kHz",
+        ),
+        (2, 48_000, 24, Int, "estéreo PCM de 24 bits a 48 kHz"),
     ] {
         let mut cur = std::io::Cursor::new(Vec::new());
         let mut w = WavWriter::new(
@@ -61,15 +70,22 @@ fn formatos_excluidos() {
         )
         .unwrap();
         for _ in 0..100 {
-            if sample_format == Float {
-                w.write_sample(0f32).unwrap()
-            } else {
-                w.write_sample(0i16).unwrap()
+            match (sample_format, bits) {
+                (Float, _) => w.write_sample(0f32).unwrap(),
+                (_, 24) => w.write_sample(0i32).unwrap(),
+                _ => w.write_sample(0i16).unwrap(),
             }
         }
         w.finalize().unwrap();
         common::with_file(cur.get_ref(), |p| {
-            assert!(matches!(read_preview(p), Err(WavError::Format)))
+            assert!(matches!(read_preview(p), Err(WavError::Format)));
+            let e = read_audio(p).unwrap_err();
+            assert!(
+                matches!(e, ImportError::Format { channels: c, rate: r, .. } if (c, r) == (channels, sample_rate))
+            );
+            let m = e.to_string();
+            assert!(m.contains(texto), "{m}");
+            assert!(!m.contains(&*p.to_string_lossy()));
         });
     }
 }
