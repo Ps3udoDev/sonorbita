@@ -46,6 +46,14 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 .dato { font: 500 1rem/1.5rem var(--tipo-datos); margin: 0.5rem 0; }
 progress { width: 100%; accent-color: var(--posicion); }
+/* Progreso e inspección comparten un hueco de alto fijo; nunca se ven a la vez. */
+.barra { display: flex; align-items: center; height: 24px; }
+.barra progress { margin: 0; }
+/* Selección: rombo con contorno violeta. Ancho del tirador = THUMB (src/inspection.ts). */
+#inspeccion { -webkit-appearance: none; appearance: none; width: 100%; height: 24px; margin: 0; background: transparent; touch-action: none; cursor: pointer; }
+#inspeccion::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgb(173 165 255 / 0.4); }
+#inspeccion::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; box-sizing: border-box; width: 16px; height: 16px; margin-top: -6px; transform: rotate(45deg) scale(0.75); background: var(--fondo); border: 2px solid var(--trayectoria); }
+#inspeccion:focus-visible { outline: 2px solid var(--trayectoria); outline-offset: 2px; }
 #error { color: var(--texto); }
 p { margin: 0.25rem 0; }
 

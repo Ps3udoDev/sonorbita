@@ -5,6 +5,7 @@ import { api } from "./api";
 import { createController, describeSource, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
+import { bindInspection } from "./inspection";
 import { formatFrame, formatSpan } from "./presentation";
 import { createSpectrum } from "./spectrum";
 import { createTraceSettings, traceLegend, type Delay, type Length } from "./traceSettings";
@@ -20,6 +21,7 @@ document.body.innerHTML = `
       <button type="button" id="abrir" class="primario">Abrir audio</button>
       <button type="button" id="tocar" disabled>Reproducir</button>
       <button type="button" id="parar" disabled>Detener</button>
+      <span id="modo" class="dato" role="status"></span>
     </section>
     <section class="vistas" aria-label="Vistas">
       <button type="button" data-vista="volume" aria-pressed="true">Volumen 3D</button>
@@ -57,7 +59,10 @@ document.body.innerHTML = `
     <p id="nombre" aria-live="polite"></p>
     <p id="aviso" aria-live="polite"></p>
     <p id="tiempo" class="dato" aria-live="off">—</p>
-    <progress id="progreso" max="1" value="0" aria-label="Progreso"></progress>
+    <div class="barra">
+      <progress id="progreso" max="1" value="0" aria-label="Progreso"></progress>
+      <input type="range" id="inspeccion" min="0" max="0" step="1" value="0" aria-label="Inspeccionar instante" hidden />
+    </div>
     <p id="sync" aria-live="polite"></p>
     <p id="error" role="alert"></p>
   </main>`;
@@ -72,7 +77,7 @@ function render() {
   const failed = outputFailed(data, state);
   abrir.disabled = busy || playing;
   tocar.disabled = busy || !data;
-  tocar.textContent = failed ? "Reintentar salida" : "Reproducir";
+  tocar.textContent = failed ? "Reintentar salida" : "Reproducir desde el inicio";
   tocar.classList.toggle("primario", !!data && !playing);
   parar.disabled = !playing;
   $("nombre").textContent = data ? data.info.name : "";
@@ -144,6 +149,17 @@ document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) => {
 });
 $("reset").onclick = () => scene?.reset();
 
+// Barra de inspección: mismo hueco que el progreso; solo cambia la selección local, nunca el audio.
+const inspeccion = $<HTMLInputElement>("inspeccion");
+const inspection = bindInspection(
+  inspeccion,
+  () =>
+    scene && controller.canInspect()
+      ? { id: controller.data!.info.id, revision: controller.revision, frames: controller.data!.info.frames }
+      : null,
+  (id, revision, frame) => controller.inspect(id, revision, frame),
+);
+
 // Space plays/stops only outside interactive controls; buttons keep native Enter/Space.
 function onKey(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -191,16 +207,37 @@ function animationLoop(now: number) {
     if (!controller.data) scene?.clear();
     else {
       scene?.load(controller.data);
+      inspeccion.max = String(controller.data.info.frames);
       maxByte = controller.data.volume.reduce((m, b) => (b > m ? b : m), 0);
       resetSpectrum();
       trazo.reset();
     }
   }
+  inspection.flush(); // el último gesto, antes de resolver la presentación
   // Una sola presentación por cuadro, tras sustituir archivo y ajustes: contador, barra, intervalos y escena.
   const p = controller.presentation(spectrum.state.focus);
   scene?.draw(p);
   put("tiempo", p ? formatFrame(p.frame) : "—");
   put("progreso", controller.busy ? null : p ? p.frame / p.frames : 0); // indeterminada mientras se prepara
+  // Un solo hueco: barra de inspección en reposo; progreso de lectura al sonar, preparar, sin datos o sin WebGL.
+  const inspecting = !!p && !!scene && controller.canInspect();
+  if (inspeccion.hidden === inspecting) {
+    inspeccion.hidden = !inspecting;
+    $("progreso").hidden = inspecting;
+  }
+  if (p && inspecting) {
+    const v = String(p.frame);
+    if (inspeccion.value !== v) inspeccion.value = v; // también deshace un paso nativo
+    const t = `${formatFrame(p.frame)} de ${formatFrame(p.frames)}, sin audio`;
+    if (inspeccion.getAttribute("aria-valuetext") !== t) inspeccion.setAttribute("aria-valuetext", t);
+  }
+  put(
+    "modo",
+    [
+      p?.kind === "inspection" ? "Inspección sin audio" : "",
+      outputFailed(controller.data, controller.state) ? "Sin salida de audio: al recuperarla, la escucha empieza desde el inicio" : "",
+    ].filter(Boolean).join(" · "),
+  );
   put("bloque", p ? `Bloque ${formatSpan(p.span)}` : "");
   put("estado-enfoque", p?.focus ? `Enfoque ${formatSpan(p.focus)}` : "");
   raf = requestAnimationFrame(animationLoop);
@@ -211,5 +248,6 @@ render();
 window.addEventListener("pagehide", () => {
   cancelAnimationFrame(raf);
   window.removeEventListener("keydown", onKey);
+  inspection.dispose();
   scene?.dispose();
 });
