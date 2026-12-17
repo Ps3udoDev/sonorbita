@@ -80,34 +80,52 @@ Orientativo: deja un margen amplio frente a 2 000 ms / 3 000 ms, pero el criteri
 
 ## 5. Casos manuales y de captura (todos pendientes)
 
-Procedimiento común: ejecutable con métricas (§4.1) o `npm.cmd run tauri -- dev` con `VITE_METRICS=1`; archivos de §2. Las columnas «Revisión», «Equipo», «GPU WebView2», «Salida» y «Reloj» de cada fila son §1 salvo anotación. Veredicto de todas las filas: pendiente.
+Procedimiento común: ejecutable con métricas (§4.1) o `npm.cmd run tauri -- dev` con `VITE_METRICS=1`; archivos de §2. Cada fila lleva todas las columnas del protocolo; GPU de WebView2, salida y reloj se anotan al ejecutar. Convención de desfase (igual que `fase-0-tecnica.md` §4.3): desfase = centro de energía de la ráfaga k (audio) − primer cuadro con contador ≥ 20,250 + 0,500 × k s (pantalla), k = 0…9, es decir **audio − pantalla**.
+
+Secuencia manual con el exe con métricas (completar mediciones y cerrar antes de recompilar; el bloque preserva la variable):
+
+```powershell
+$previousMetrics = $env:VITE_METRICS
+try {
+    $env:VITE_METRICS = '1'
+    npm.cmd run tauri -- build --no-bundle
+    if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación con métricas' }
+    Start-Process -FilePath '.\src-tauri\target\release\sonorbita.exe' -Wait
+} finally {
+    $env:VITE_METRICS = $previousMetrics
+}
+```
+
+Después, repetir con `$env:VITE_METRICS = $null` para dejar el exe ordinario como último artefacto (hecho en §4.2; rehacer si se recompila con métricas).
 
 ### 5.1 Producción y recorrido (A4, B2–B5)
 
-| Caso | Esperado | Observado | Evidencia |
-|---|---|---|---|
-| Recorrido Microscopio → 2D → Volumen → Microscopio en el exe | Sin errores; al volver, cámara anterior del volumen (R1) | pendiente | pendiente |
-| Comando de importación con la capacidad de producción | Sin errores de CSP ni permisos en consola/registro | pendiente | pendiente |
-| Estados B5: confirmación, error de lectura (conserva escena), error de transferencia (elimina escena anterior), segundo intento simultáneo | Según Review Focus R5 | pendiente | pendiente |
-| Sin dispositivo de audio y recuperación | Mensaje y recuperación sin reinicio | pendiente | pendiente |
-| Archivos renombrados, inválidos y límites de B2/B3 (128 MiB, <1 s, 4 MiB de metadatos, mono, otra tasa) | Rechazo claro; exactamente 30 s frente a 30 s + 1 trama (R3) | pendiente | pendiente |
-| Teclado: R1, R2, flechas, rueda, polos, foco, Enter, espacio y R | Cada control actúa sin afectar a otros | pendiente | pendiente |
-| Diagnóstico sin WebGL 2 | Mensaje de diagnóstico | pendiente | pendiente |
-| Final audible, detención y cierre | Sin sonido residual | pendiente | pendiente |
-| Tres originales reales (MP3, WAV 44,1, WAV 48 completos): nombres, tamaños y SHA-256 antes y después, inventario de archivos nuevos en la carpeta | Tres éxitos, 1 440 000 tramas y recorte en cada uno; originales intactos; sin escritura | pendiente (requiere archivos personales del usuario; sin rutas privadas en la hoja) | pendiente |
+| Caso | Revisión | Equipo | GPU de WebView2 | Salida | Modo de reloj | Archivo de ensayo | Esperado | Observado | Evidencia | Veredicto |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Recorrido Microscopio → 2D → Volumen → Microscopio en el exe | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Sin errores; al volver, cámara anterior del volumen (R1) | pendiente | pendiente | pendiente |
+| Comando de importación con la capacidad de producción | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Sin errores de CSP ni permisos en consola/registro | pendiente | pendiente | pendiente |
+| Estados B5: confirmación, error de lectura (conserva escena), error de transferencia (elimina escena anterior), segundo intento simultáneo | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Según Review Focus R5 | pendiente | pendiente | pendiente |
+| Sin dispositivo de audio y recuperación | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Mensaje y recuperación sin reinicio | pendiente | pendiente | pendiente |
+| Archivos renombrados, inválidos y límites de B2/B3 (128 MiB, <1 s, 4 MiB de metadatos, mono, otra tasa) | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | copias sintéticas renombradas/inválidas de `fixtures/fase-0-5/` | Rechazo claro; exactamente 30 s frente a 30 s + 1 trama (R3) | pendiente | pendiente | pendiente |
+| Teclado: R1, R2, flechas, rueda, polos, foco, Enter, espacio y R | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Cada control actúa sin afectar a otros | pendiente | pendiente | pendiente |
+| Diagnóstico sin WebGL 2 | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Mensaje de diagnóstico | pendiente | pendiente | pendiente |
+| Final audible, detención y cierre | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Sin sonido residual | pendiente | pendiente | pendiente |
+| Tres originales reales (MP3, WAV 44,1, WAV 48 completos): nombres, tamaños y SHA-256 antes y después, inventario de archivos nuevos en la carpeta | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | originales del usuario (MP3, WAV 44,1, WAV 48; sin rutas) | Tres éxitos, 1 440 000 tramas y recorte en cada uno; originales intactos; sin escritura | pendiente (requiere archivos personales del usuario; sin rutas privadas en la hoja) | pendiente | pendiente |
 
 ### 5.2 Veredicto A
 
-| Caso | Esperado | Observado | Evidencia |
-|---|---|---|---|
-| Seis tramos del patrón de fase 0 (tono central, barrido, canales separados, oposición de fase, diez ráfagas, silencio) | Igual que en `fase-0-tecnica.md` (casos y unidades iguales; desfase = pantalla − audio, como allí) | pendiente | pendiente |
-| Tres umbrales de §6 y nueve combinaciones del trazo | Cumplen | pendiente | pendiente |
-| Foco al principio, centro y fin | Foco correcto; al finalizar, índice 10 (R2) | pendiente | pendiente |
-| Anchura final de 50 ms en ambas proyecciones (clip de 1,05 s) | 50 ms (R2) | pendiente | pendiente |
-| Contador y número de ejecución antes/después de alternar vistas y filtros | Sin cambio | pendiente | pendiente |
-| 1 280 × 800 y 1 304 × 848; panel plegado/desplegado; pasada con Iniciar/Terminar | Margen ≥ 8 %; sin solapes; ≤ 4 refrescos/s | pendiente | pendiente |
+| Caso | Revisión | Equipo | GPU de WebView2 | Salida | Modo de reloj | Archivo de ensayo | Esperado | Observado | Evidencia | Veredicto |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Seis tramos del patrón de fase 0 (tono central, barrido, canales separados, oposición de fase, diez ráfagas, silencio) | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Igual que en `fase-0-tecnica.md` (casos y unidades iguales; desfase = audio − pantalla, según `fase-0-tecnica.md` §4.3) | pendiente | pendiente | pendiente |
+| Tres umbrales de §6 y nueve combinaciones del trazo | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Cumplen | pendiente | pendiente | pendiente |
+| Foco al principio, centro y fin | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Foco correcto; al finalizar, índice 10 (R2) | pendiente | pendiente | pendiente |
+| Anchura final de 50 ms en ambas proyecciones (clip de 1,05 s) | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `corto-44100-cbr-xing.wav` | 50 ms (R2) | pendiente | pendiente | pendiente |
+| Contador y número de ejecución antes/después de alternar vistas y filtros | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Sin cambio | pendiente | pendiente | pendiente |
+| 1 280 × 800 y 1 304 × 848; panel plegado/desplegado; pasada con Iniciar/Terminar | aae8112 | Ryzen 7 5800H / RTX 3050 Ti | pendiente | pendiente | pendiente | `calibracion.wav` (WAV 48 sintético) | Margen ≥ 8 %; sin solapes; ≤ 4 refrescos/s | pendiente | pendiente | pendiente |
 
 ### 5.3 Veredicto B
+
+Todas las filas de 5.3: revisión `aae8112`, equipo Ryzen 7 5800H / RTX 3050 Ti, GPU de WebView2, salida y modo de reloj pendientes; archivo de ensayo: `calibracion.wav` (WAV 48), `patron-44100.wav` (WAV 44,1) y `patron-44100-cbr-xing.mp3` (MP3), todos sintéticos; veredicto de cada fila: pendiente. Evidencia: pendiente salvo la anotada.
 
 Aplicar `summarize(loadMs, intervalsMs, offsetsMs)` de `src/metrics.ts` por entrada con cinco cargas, todos los intervalos activos y treinta desfases. Hoy no hay ninguna muestra: todos los indicadores quedan pendientes.
 
