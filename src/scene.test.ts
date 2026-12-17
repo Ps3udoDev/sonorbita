@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { activateControls, clearFile, replaceResources } from "./scene";
+import { activateControls, clearFile, indicators, replaceResources } from "./scene";
+import { present } from "./presentation";
 
 describe("replaceResources", () => {
   it("libera una vez los recursos exclusivos de cada archivo", () => {
@@ -53,5 +54,26 @@ describe("clearFile", () => {
     const r2 = [mk(true)];
     f = clearFile({ ...f, res: r2 }); // un archivo nuevo ocupa el hueco; limpiar lo libera una sola vez
     expect(r2[0].dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("indicators", () => {
+  it("oculta la punta hasta la primera terna y limpia todos los marcadores", () => {
+    const at = (frame: number) => present(1, 50400, null, { id: 1, frame }, true);
+    expect(indicators(null, 24)).toEqual({ marker: "none", tip: false, range: null });
+    expect(indicators(at(0), 24)).toEqual({ marker: "selection", tip: false, range: [0, 14400] });
+    expect(indicators(at(48), 24).tip).toBe(false);
+    expect(indicators(at(49), 24).tip).toBe(true);
+    expect(indicators(at(50400), 24).range).toEqual([38400, 50400]);
+  });
+
+  it("sin selección ni escucha no hay marcador; tras escuchar, el de audio", () => {
+    const st = (phase: "playing" | "stopped" | "ended" | "error", frame: number) =>
+      ({ id: 1, run: 1, frame, estimated: false, phase, underruns: 0, message: null });
+    expect(indicators(present(1, 50400, null, null, true), 24)).toEqual({ marker: "none", tip: false, range: null });
+    expect(indicators(present(1, 50400, st("error", 0), null, true), 24).marker).toBe("none");
+    expect(indicators(present(1, 50400, st("playing", 0), null, true), 24).marker).toBe("audio");
+    expect(indicators(present(1, 50400, st("stopped", 4800), null, false), 24)).toEqual({ marker: "audio", tip: true, range: null });
+    expect(indicators(present(1, 50400, st("ended", 0), null, true), 24).marker).toBe("audio");
   });
 });

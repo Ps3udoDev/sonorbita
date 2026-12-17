@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
-import type { State } from "./api";
 import type { DataSet } from "./controller";
 import { points, project, trace } from "./geometry";
-import { createCameras, cutoff, fitDistance, focusRange, formatHz, visibleLevel } from "./viewSettings";
+import type { Presentation, Span } from "./presentation";
+import { createCameras, cutoff, fitDistance, formatHz, visibleLevel } from "./viewSettings";
 
 export type Mode = "volume" | "planes" | "trace";
 type Res = { dispose(): void };
@@ -18,6 +18,16 @@ export function activateControls(mode: Mode, controls: Record<"volume" | "trace"
 export function replaceResources(old: Res[], next: Res[]): Res[] {
   for (const r of old) r.dispose();
   return next;
+}
+
+export type Indicators = { marker: "none" | "selection" | "audio"; tip: boolean; range: Span | null };
+
+/** Qué indicadores se ven: selección (violeta, rombo), escucha o último instante presentado (naranja) o ninguno. La punta exige una terna: F > 2d. */
+export function indicators(p: Presentation | null, delay: number): Indicators {
+  const marker: Indicators["marker"] = !p ? "none"
+    : p.kind === "inspection" ? "selection"
+    : p.kind === "playing" || p.kind === "ended" || p.frame > 0 ? "audio" : "none";
+  return { marker, tip: marker !== "none" && p!.frame > 2 * delay, range: marker === "none" ? null : p!.focus };
 }
 
 type Gone = { remove(o: never): void };
@@ -142,6 +152,22 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   }
   const mat = <T extends THREE.Material>(m: T, res: Res[] = fixed) => (res.push(m), m);
   const geo = <T extends THREE.BufferGeometry>(g: T, res: Res[] = fixed) => (res.push(g), g);
+  // Materiales del marcador temporal: naranja al escuchar, violeta (Lavanda sobre Noche) al inspeccionar.
+  const tinted: Array<{ color: THREE.Color }> = [];
+  const tint = <T extends THREE.Material & { color: THREE.Color }>(m: T) => (tinted.push(m), mat(m));
+  const rhombs: THREE.Object3D[] = []; // rombo de selección con borde Noche, solo en inspección
+  const rhombGeo = geo(new THREE.CircleGeometry(1, 4));
+  const rhombus = (parent: THREE.Object3D, x: number, y: number, z: number, r: number) => {
+    const g = new THREE.Group();
+    for (const [color, sc, dz] of [[NOCHE, 1.5, 0], [LAVANDA, 1, 0.001]] as const) {
+      const m = new THREE.Mesh(rhombGeo, mat(new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })));
+      m.scale.set(r * sc, r * sc, 1); m.position.z = dz; m.renderOrder = 6;
+      g.add(m);
+    }
+    g.position.set(x, y, z);
+    parent.add(g);
+    rhombs.push(g);
+  };
   const lines = (pts: number[][], res: Res[] = fixed, color = NIEBLA) =>
     new THREE.LineSegments(
       geo(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), res),
@@ -160,16 +186,17 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const playPlane = new THREE.Group();
   playPlane.add(new THREE.Mesh(
     geo(new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0)),
-    mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })),
+    tint(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })),
   ));
   const border = new THREE.LineLoop(
     geo(new THREE.BufferGeometry().setFromPoints([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(x, y, 0)))),
     mat(new THREE.LineBasicMaterial({ color: NOCHE })),
   );
   playPlane.add(border);
-  const edge = new THREE.LineLoop(border.geometry, mat(new THREE.LineBasicMaterial({ color: MELOCOTON }))); // contorno naranja sobre borde Noche
+  const edge = new THREE.LineLoop(border.geometry, tint(new THREE.LineBasicMaterial({ color: MELOCOTON }))); // contorno naranja sobre borde Noche
   border.scale.set(1.01, 1.01, 1);
   playPlane.add(edge);
+  rhombus(playPlane, 0, 1.1, 0, 0.06);
   vol.add(playPlane);
   const volData = new THREE.Group();
   vol.add(volData);
@@ -183,12 +210,13 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const cursors = ROW_Y.map((yo) => {
     const g = new THREE.Group();
     const bar = (cw: number, color: number, z: number) => {
-      const m = new THREE.Mesh(geo(new THREE.PlaneGeometry(1, 1)), mat(new THREE.MeshBasicMaterial({ color })));
+      const m = new THREE.Mesh(geo(new THREE.PlaneGeometry(1, 1)), color === MELOCOTON ? tint(new THREE.MeshBasicMaterial({ color })) : mat(new THREE.MeshBasicMaterial({ color })));
       m.scale.set(cw, 1.04, 1); m.position.z = z;
       g.add(m);
     };
     bar(0.02, NOCHE, 0.1); bar(0.008, MELOCOTON, 0.2); // borde Noche sobre los datos
     g.position.y = yo + 0.5;
+    rhombus(g, 0, 0.57, 0.25, 0.04);
     scenePl.add(g);
     return g;
   });
@@ -219,11 +247,16 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   sceneTr.add(line);
   const dotGeo = geo(new THREE.BufferGeometry());
   dotGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
-  const dots: THREE.Points[] = [];
-  for (const [color, size] of [[NOCHE, 13], [MELOCOTON, 7]] as const) {
-    const p = new THREE.Points(dotGeo, mat(new THREE.PointsMaterial({ color, size, sizeAttenuation: false })));
-    p.frustumCulled = false;
-    dots.push(p);
+  // Punta: cuadrado naranja con borde Noche al escuchar; rombo Lavanda con borde Noche al inspeccionar.
+  const diamond = new THREE.DataTexture(new Uint8Array(16 * 16 * 4).map((_, i) =>
+    Math.abs(((i >> 2) % 16) - 7.5) + Math.abs((i >> 6) - 7.5) <= 8 ? 255 : 0), 16, 16);
+  diamond.needsUpdate = true;
+  fixed.push(diamond);
+  const dots: THREE.Points[] = [], gems: THREE.Points[] = [];
+  for (const [list, color, size, map] of [[dots, NOCHE, 13, null], [dots, MELOCOTON, 7, null], [gems, NOCHE, 19, diamond], [gems, LAVANDA, 11, diamond]] as const) {
+    const p = new THREE.Points(dotGeo, mat(new THREE.PointsMaterial({ color, size, sizeAttenuation: false, map, alphaTest: map ? 0.5 : 0 })));
+    p.frustumCulled = false; p.visible = false;
+    list.push(p);
     sceneTr.add(p);
   }
   mark("Canal izquierdo", sceneTr, new THREE.Vector3(0, 1.15, 0), "trace", true);
@@ -231,11 +264,13 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const delayMark = marks[marks.length - 1];
   mark("−1", sceneTr, new THREE.Vector3(-1.1, 0, 0), "trace", false);
   mark("+1", sceneTr, new THREE.Vector3(1.1, 0, 0), "trace", false);
+  mark("", sceneTr, new THREE.Vector3(), "trace", true);
+  const hint = marks[marks.length - 1]; // aviso del trazo en el origen; vacío cuando hay punta
   let traceEnd = -1, delay = 24, length = BLOCK;
   const lav = new THREE.Color(LAVANDA);
 
   // ---- Filtro y enfoque: uniformes compartidos por las dos pasadas de puntos ----
-  let db = -60, focus = false;
+  let db = -60;
   const U = { uCut: { value: 1 }, uFocus: { value: 0 }, uMin: { value: 0 }, uMax: { value: 0 } };
   let tex2d: Array<{ tex: THREE.DataTexture; arr: Uint8Array; w: number; h: number; key: string }> = [];
   let ctxPts: THREE.Points | null = null;
@@ -244,18 +279,18 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   {
     const outline = (g: THREE.Group, geom: THREE.BufferGeometry, grow: number) => {
       for (const [color, sc] of [[NOCHE, grow], [MELOCOTON, 1]] as const) {
-        const l = new THREE.LineSegments(geom, mat(new THREE.LineBasicMaterial({ color })));
+        const l = new THREE.LineSegments(geom, color === MELOCOTON ? tint(new THREE.LineBasicMaterial({ color })) : mat(new THREE.LineBasicMaterial({ color })));
         l.scale.set(sc, sc, 1); l.renderOrder = 5;
         g.add(l);
       }
     };
     const box = geo(new THREE.BoxGeometry(2, 1, 1).translate(0, 0.5, 0.5));
-    band3.add(new THREE.Mesh(box, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide }))));
+    band3.add(new THREE.Mesh(box, tint(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.04, depthWrite: false, side: THREE.DoubleSide }))));
     outline(band3, geo(new THREE.EdgesGeometry(box)), 1.01);
     volData.add(band3);
     const rect = geo(new THREE.PlaneGeometry(1, 1).translate(0.5, 0.5, 0));
     band2.forEach((g, i) => {
-      g.add(new THREE.Mesh(rect, mat(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, depthWrite: false }))));
+      g.add(new THREE.Mesh(rect, tint(new THREE.MeshBasicMaterial({ color: MELOCOTON, transparent: true, opacity: 0.06, depthWrite: false }))));
       outline(g, geo(new THREE.EdgesGeometry(rect)), 1.01);
       g.position.set(0, ROW_Y[i], 0.05);
       scenePl.add(g);
@@ -335,22 +370,19 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   ro.observe(canvas);
   resize();
 
-  /** Aplica corte y franja: solo uniformes y texturas pequeñas; nunca regenera la FFT ni sube geometrías. */
-  function syncSpectrum(state: State | null) {
-    const frames = data?.info.frames ?? 0;
-    const started = !!state && (state.phase === "playing" || state.frame > 0);
-    const range = focus && started ? focusRange(state?.frame ?? 0, frames) : null;
+  /** Aplica corte y franja (tramas, fin exclusivo): solo uniformes y texturas pequeñas; nunca regenera la FFT ni sube geometrías. */
+  function syncFocus(focus: Span | null, frames: number) {
+    // Índices de bloque inclusivos para el shader y la textura.
+    const range: [number, number] | null = focus && [Math.floor(focus[0] / BLOCK), Math.ceil(focus[1] / BLOCK) - 1];
     U.uCut.value = cutoff(db);
     U.uFocus.value = range ? 1 : 0;
     if (range) { U.uMin.value = range[0]; U.uMax.value = range[1]; }
     if (ctxPts) ctxPts.visible = !!range;
-    const dur = frames / RATE;
-    band3.visible = !!range;
-    band2.forEach((g) => (g.visible = !!range));
-    if (range && frames) {
-      const z0 = (range[0] * BLOCK) / RATE, z1 = Math.min(((range[1] + 1) * BLOCK) / RATE, dur);
-      band3.position.z = z0; band3.scale.z = z1 - z0;
-      const f0 = (range[0] * BLOCK) / frames, f1 = Math.min(1, ((range[1] + 1) * BLOCK) / frames);
+    band3.visible = !!focus;
+    band2.forEach((g) => (g.visible = !!focus));
+    if (focus) {
+      band3.position.z = focus[0] / RATE; band3.scale.z = (focus[1] - focus[0]) / RATE;
+      const f0 = focus[0] / frames, f1 = focus[1] / frames;
       band2.forEach((g) => { g.position.x = f0 * qw; g.scale.x = (f1 - f0) * qw; });
     }
     for (const t of tex2d) {
@@ -362,11 +394,28 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
     }
   }
 
+  let tintNow = MELOCOTON;
+  /** Visibilidad y color de los indicadores fijos; con "none" no queda ningún resto temporal. */
+  function show(ind: Indicators) {
+    const on = ind.marker !== "none", sel = ind.marker === "selection";
+    playPlane.visible = on;
+    cursors.forEach((c) => (c.visible = on));
+    rhombs.forEach((r) => (r.visible = sel));
+    const c = sel ? LAVANDA : MELOCOTON;
+    if (c !== tintNow) { tintNow = c; tinted.forEach((m) => m.color.setHex(c)); }
+    dots.forEach((d) => (d.visible = ind.tip && !sel));
+    gems.forEach((d) => (d.visible = ind.tip && sel));
+    line.visible = ind.tip;
+    const t = !data || ind.tip ? "" : on ? "Aún faltan muestras para el trazo" : "Elige un instante o reproduce para ver el trazo";
+    if (hint.el.textContent !== t) { hint.el.textContent = t; hint.len = t.length; }
+  }
+  const NONE: Indicators = { marker: "none", tip: false, range: null };
+  show(NONE);
+
   const api = {
-    /** Umbral en dB enteros y enfoque; solo cambia lo que se dibuja, nunca el audio ni la posición. */
-    setSpectrum(nextDb: number, nextFocus: boolean) {
+    /** Umbral en dB enteros; solo cambia lo que se dibuja, nunca el audio ni la posición. El enfoque llega en `draw`. */
+    setLevel(nextDb: number) {
       db = Math.min(0, Math.max(-60, Math.round(nextDb)));
-      focus = nextFocus;
     },
     /** Retardo (muestras) y persistencia (puntos) del microscopio; solo cambia el dibujo. */
     setTrace(nextDelay: 12 | 24 | 48, nextLength: 1200 | 2400 | 4800) {
@@ -381,6 +430,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       quads.length = 0; tex2d = []; ctxPts = null; data = null; traceEnd = -1;
       trGeo.setDrawRange(0, 0);
       cursors.forEach((c) => (c.position.x = 0));
+      show(NONE);
+      band3.visible = false; band2.forEach((g) => (g.visible = false));
     },
     load(d: DataSet) {
       api.clear();
@@ -415,7 +466,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       };
       pass(0, 1, true);
       ctxPts = pass(1, CONTEXT, false);
-      const durTxt = `${Math.round(dur * 10) / 10} s`.replace(".", ",");
+      const durTxt = `${(Math.floor(d.info.frames / 48) / 1000).toFixed(3).replace(".", ",")} s`; // 1,050 s, sin redondear a décimas
       for (const [t, z] of [["0 s", 0], [durTxt, -ZLEN]] as const)
         mark(t, vol, new THREE.Vector3(-1.05, 0, z), "volume", true, 1, true);
       mark("Tiempo (s)", vol, new THREE.Vector3(-1.05, 0.5, -ZLEN / 2), "volume", false, 1, true);
@@ -449,15 +500,24 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       activateControls(m, controls);
       if (guide) guide.textContent = GUIDE[m];
     },
-    draw(state: State | null) {
-      const frames = data?.info.frames ?? 0;
-      const frame = Math.min(Math.max(0, state?.frame ?? 0), frames);
-      const sec = frame / RATE;
-      const dur = Math.max(frames / RATE, 1e-3);
+    /** Dibuja exactamente la presentación compartida; sin ella deja el lienzo entero en Noche. */
+    draw(p: Presentation | null) {
       renderer.setScissorTest(true);
-      syncSpectrum(state);
+      if (!p || !data) {
+        show(NONE);
+        band3.visible = false; band2.forEach((g) => (g.visible = false));
+        marks.forEach((m) => (m.el.hidden = true));
+        renderer.setViewport(0, 0, w, h);
+        renderer.setScissor(0, 0, w, h);
+        renderer.clear(true, true);
+        return;
+      }
+      const { frame, frames } = p;
+      const ind = indicators(p, delay);
+      show(ind);
+      syncFocus(ind.range, frames);
       if (mode === "planes") {
-        const x = (frames ? frame / frames : 0) * qw; // fracción del ancho real
+        const x = (frame / frames) * qw; // F/N del ancho real
         cursors.forEach((c) => (c.position.x = x));
         cams.forEach((c, i) => {
           const r = i === 0 ? [0, h / 2] : [0, 0];
@@ -472,16 +532,16 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       renderer.setScissor(0, 0, w, h);
       controls[active()].update();
       if (mode === "volume") {
-        playPlane.position.z = -(sec / dur) * ZLEN;
+        playPlane.position.z = -(frame / frames) * ZLEN;
         renderer.render(sceneVol, cameras.volume);
         placeMarks(cameras.volume);
         return;
       }
-      if (data) {
-        const end = state && (state.phase === "playing" || state.frame > 0) ? frame : BLOCK;
-        if (end !== traceEnd) {
-          traceEnd = end;
-          const t = trace(data.left, end, delay, length);
+      {
+        // Solo muestras anteriores a F: con F ≤ 2d el rango queda vacío (sin adelanto en cero).
+        if (frame !== traceEnd) {
+          traceEnd = frame;
+          const t = trace(data.left, frame, delay, length);
           (trPos.array as Float32Array).set(t);
           trPos.needsUpdate = true;
           trGeo.setDrawRange(0, t.length / 3);
@@ -494,8 +554,6 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
           dot.needsUpdate = true;
         }
       }
-      const started = !!state && (state.phase === "playing" || state.frame > 0);
-      dots.forEach((d) => (d.visible = started)); // sin punto en la vista previa inicial
       renderer.render(sceneTr, cameras.trace);
       placeMarks(cameras.trace);
     },

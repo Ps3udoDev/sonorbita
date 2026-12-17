@@ -5,6 +5,7 @@ import { api } from "./api";
 import { createController, describeSource, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
+import { formatFrame, formatSpan } from "./presentation";
 import { createSpectrum } from "./spectrum";
 import { createTraceSettings, traceLegend, type Delay, type Length } from "./traceSettings";
 import { cutoff } from "./viewSettings";
@@ -50,11 +51,12 @@ document.body.innerHTML = `
       <span class="gradiente" aria-hidden="true"></span>
       <span class="dato">0 dB</span>
       <span>Más brillo, más energía</span>
+      <span id="bloque" class="dato"></span>
       <span id="estado-enfoque" class="dato"></span>
     </div>
     <p id="nombre" aria-live="polite"></p>
     <p id="aviso" aria-live="polite"></p>
-    <p id="tiempo" class="dato" aria-live="off">00:00,000</p>
+    <p id="tiempo" class="dato" aria-live="off">—</p>
     <progress id="progreso" max="1" value="0" aria-label="Progreso"></progress>
     <p id="sync" aria-live="polite"></p>
     <p id="error" role="alert"></p>
@@ -64,14 +66,6 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const abrir = $<HTMLButtonElement>("abrir");
 const tocar = $<HTMLButtonElement>("tocar");
 const parar = $<HTMLButtonElement>("parar");
-const RATE = 48000;
-
-function fmt(frame: number): string {
-  const ms = Math.floor((frame / RATE) * 1000);
-  const p = (n: number, w: number) => String(n).padStart(w, "0");
-  return `${p(Math.floor(ms / 60000), 2)}:${p(Math.floor(ms / 1000) % 60, 2)},${p(ms % 1000, 3)}`;
-}
-
 function render() {
   const { data, state, busy, error } = controller;
   const playing = state?.phase === "playing";
@@ -85,14 +79,10 @@ function render() {
   $("aviso").textContent = data
     ? [
         describeSource(data.info),
-        data.info.trimmed ? "primeros 30 s" : fmt(data.info.frames),
+        data.info.trimmed ? "primeros 30 s" : formatFrame(data.info.frames),
         data.info.source.gapless === false ? "inicio aproximado: el MP3 no declara su retardo" : "",
       ].filter(Boolean).join(" · ")
     : "";
-  $("tiempo").textContent = fmt(state?.frame ?? 0);
-  const prog = $<HTMLProgressElement>("progreso");
-  if (busy) prog.removeAttribute("value"); // indeterminate while preparing
-  else prog.value = data ? (state?.frame ?? 0) / data.info.frames : 0;
   $("sync").textContent = state?.estimated ? "Sincronía estimada" : "";
   $("error").textContent = error ?? state?.message ?? "";
 }
@@ -118,12 +108,10 @@ let maxByte = 255;
 const nivel = $<HTMLInputElement>("nivel");
 const spectrum = createSpectrum((db, enfoque) => {
   nivel.value = String(db);
-  scene?.setSpectrum(db, enfoque);
+  scene?.setLevel(db);
   $("nivel-valor").textContent = `${db} dB`.replace("-", "−");
   $("enfoque").setAttribute("aria-pressed", String(enfoque));
   $("sin-puntos").hidden = !controller.data || cutoff(db) <= maxByte;
-  const on = enfoque && (controller.state?.phase === "playing" || (controller.state?.frame ?? 0) > 0);
-  $("estado-enfoque").textContent = on ? "Enfoque activo: 5 intervalos de 0,1 s" : "";
 });
 const resetSpectrum = () => spectrum.reset();
 nivel.oninput = () => spectrum.setDb(Number(nivel.value));
@@ -171,9 +159,18 @@ function onKey(e: KeyboardEvent) {
 }
 window.addEventListener("keydown", onKey);
 
-// One animation loop, one renderer: poll state, then draw the same state everywhere.
+// One animation loop, one renderer: poll state, then draw the same presentation everywhere.
 let raf = 0;
 let loaded: unknown = null;
+const shown = new Map<string, string | number | null>();
+/** Escribe en el DOM solo cuando cambia el valor. */
+function put(id: string, v: string | number | null) {
+  if (shown.get(id) === v) return;
+  shown.set(id, v);
+  const el = $(id);
+  if (el instanceof HTMLProgressElement) v === null ? el.removeAttribute("value") : (el.value = v as number);
+  else el.textContent = v as string;
+}
 const panel = import.meta.env.VITE_METRICS === "1" ? createPanel() : null;
 function animationLoop(now: number) {
   if (panel) {
@@ -199,8 +196,13 @@ function animationLoop(now: number) {
       trazo.reset();
     }
   }
-  if (spectrum.state.focus) spectrum.setDb(spectrum.state.db); // la leyenda sigue al estado de reproducción
-  scene?.draw(controller.state);
+  // Una sola presentación por cuadro, tras sustituir archivo y ajustes: contador, barra, intervalos y escena.
+  const p = controller.presentation(spectrum.state.focus);
+  scene?.draw(p);
+  put("tiempo", p ? formatFrame(p.frame) : "—");
+  put("progreso", controller.busy ? null : p ? p.frame / p.frames : 0); // indeterminada mientras se prepara
+  put("bloque", p ? `Bloque ${formatSpan(p.span)}` : "");
+  put("estado-enfoque", p?.focus ? `Enfoque ${formatSpan(p.focus)}` : "");
   raf = requestAnimationFrame(animationLoop);
 }
 raf = requestAnimationFrame(animationLoop);
