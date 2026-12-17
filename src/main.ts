@@ -6,6 +6,7 @@ import { createController, outputFailed } from "./controller";
 import { createScene, type Mode } from "./scene";
 import { createPanel } from "./metrics";
 import { createSpectrum } from "./spectrum";
+import { createTraceSettings, type Delay, type Length } from "./traceSettings";
 import { cutoff } from "./viewSettings";
 
 document.body.innerHTML = `
@@ -33,6 +34,13 @@ document.body.innerHTML = `
       <button type="button" id="todo">Ver todo</button>
       <button type="button" id="enfoque" aria-pressed="false">Enfocar instante</button>
       <span id="sin-puntos" class="aviso-nivel" role="status" hidden>Sin puntos a este nivel</span>
+    </section>
+    <section class="espectro" id="trazo" aria-label="Trazo" hidden>
+      <label for="retardo">Retardo</label>
+      <select id="retardo"><option value="12">0,25 ms</option><option value="24" selected>0,5 ms</option><option value="48">1 ms</option></select>
+      <label for="persistencia">Persistencia</label>
+      <select id="persistencia"><option value="1200">25 ms</option><option value="2400">50 ms</option><option value="4800" selected>100 ms</option></select>
+      <span id="valores-trazo" class="dato" role="status"></span>
     </section>
     <div class="lienzo"><canvas id="escena" tabindex="0" aria-label="Escena del modelo. Flechas para rotar, más y menos para acercar, R para restablecer."></canvas><div id="marcas" aria-hidden="true"></div></div>
     <p id="diagnostico" role="alert"></p>
@@ -118,9 +126,22 @@ nivel.oninput = () => spectrum.setDb(Number(nivel.value));
 $("todo").onclick = resetSpectrum;
 $("enfoque").onclick = () => spectrum.toggleFocus();
 
+const retardo = $<HTMLSelectElement>("retardo"), persistencia = $<HTMLSelectElement>("persistencia");
+const trazo = createTraceSettings((d, l) => {
+  retardo.value = String(d);
+  persistencia.value = String(l);
+  scene?.setTrace(d, l);
+  $("valores-trazo").textContent = `Canal izquierdo · retardo ${d / 48} ms · persistencia ${l / 48} ms`.replace(/(\d)\.(\d)/g, "$1,$2");
+});
+retardo.onchange = () => trazo.setDelay(Number(retardo.value) as Delay);
+persistencia.onchange = () => trazo.setLength(Number(persistencia.value) as Length);
+trazo.reset(); // texto inicial
+
 function setView(mode: Mode) {
   scene?.view(mode);
   $("espectro").hidden = mode === "trace"; // los valores se conservan
+  $("trazo").hidden = mode !== "trace";
+  document.querySelector<HTMLElement>(".leyenda")!.hidden = mode === "trace"; // dB no aplica al microscopio
   $("reset").hidden = mode === "planes";
   document.querySelectorAll<HTMLButtonElement>("[data-vista]").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.vista === mode)),
@@ -169,6 +190,7 @@ function animationLoop(now: number) {
       scene?.load(controller.data);
       maxByte = controller.data.volume.reduce((m, b) => (b > m ? b : m), 0);
       resetSpectrum();
+      trazo.reset();
     }
   }
   if (spectrum.state.focus) spectrum.setDb(spectrum.state.db); // la leyenda sigue al estado de reproducción

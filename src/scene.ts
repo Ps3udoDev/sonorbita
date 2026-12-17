@@ -202,7 +202,9 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   const trPos = new THREE.BufferAttribute(new Float32Array(BLOCK * 3), 3);
   const trGeo = geo(new THREE.BufferGeometry());
   trGeo.setAttribute("position", trPos);
-  const line = new THREE.Line(trGeo, mat(new THREE.LineBasicMaterial({ color: LAVANDA })));
+  const trCol = new THREE.BufferAttribute(new Float32Array(BLOCK * 4), 4); // RGBA: la antigüedad atenúa la línea
+  trGeo.setAttribute("color", trCol);
+  const line = new THREE.Line(trGeo, mat(new THREE.LineBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true })));
   line.frustumCulled = false;
   sceneTr.add(line);
   const dotGeo = geo(new THREE.BufferGeometry());
@@ -216,9 +218,11 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
   }
   mark("Canal izquierdo", sceneTr, new THREE.Vector3(0, 1.15, 0), "trace", true);
   mark("Retardo 0,5 ms", sceneTr, new THREE.Vector3(0, -1.15, 0), "trace", true);
+  const delayMark = marks[marks.length - 1];
   mark("−1", sceneTr, new THREE.Vector3(-1.1, 0, 0), "trace", false);
   mark("+1", sceneTr, new THREE.Vector3(1.1, 0, 0), "trace", false);
-  let traceEnd = -1;
+  let traceEnd = -1, delay = 24, length = BLOCK;
+  const lav = new THREE.Color(LAVANDA);
 
   // ---- Filtro y enfoque: uniformes compartidos por las dos pasadas de puntos ----
   let db = -60, focus = false;
@@ -354,6 +358,12 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
       db = Math.min(0, Math.max(-60, Math.round(nextDb)));
       focus = nextFocus;
     },
+    /** Retardo (muestras) y persistencia (puntos) del microscopio; solo cambia el dibujo. */
+    setTrace(nextDelay: 12 | 24 | 48, nextLength: 1200 | 2400 | 4800) {
+      delay = nextDelay; length = nextLength; traceEnd = -1;
+      delayMark.el.textContent = `Retardo ${nextDelay / 48} ms`.replace(".", ",");
+      delayMark.len = delayMark.el.textContent.length;
+    },
     load(d: DataSet) {
       for (const f of fileObjs) f.parent.remove(f.o);
       fileObjs = []; quads.length = 0;
@@ -455,10 +465,13 @@ export function createScene(canvas: HTMLCanvasElement, overlay?: HTMLElement) {
         const end = state && (state.phase === "playing" || state.frame > 0) ? frame : BLOCK;
         if (end !== traceEnd) {
           traceEnd = end;
-          const t = trace(data.left, end);
+          const t = trace(data.left, end, delay, length);
           (trPos.array as Float32Array).set(t);
           trPos.needsUpdate = true;
           trGeo.setDrawRange(0, t.length / 3);
+          const cn = t.length / 3, ca = trCol.array as Float32Array;
+          for (let i = 0; i < cn; i++) { ca[i * 4] = lav.r; ca[i * 4 + 1] = lav.g; ca[i * 4 + 2] = lav.b; ca[i * 4 + 3] = 0.08 + 0.92 * (i / Math.max(1, cn - 1)); }
+          trCol.needsUpdate = true;
           const dot = dotGeo.getAttribute("position") as THREE.BufferAttribute;
           const n = t.length / 3;
           dot.setXYZ(0, n ? t[(n - 1) * 3] : 0, n ? t[(n - 1) * 3 + 1] : 0, n ? t[(n - 1) * 3 + 2] : 0);
